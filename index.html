@@ -820,7 +820,7 @@ var AIK='notlarim.apikey',AIM='notlarim.model',GK='notlarim.gkey',GM='notlarim.g
 function aiGet(k,d){try{return localStorage.getItem(k)||d}catch(e){return d}}
 function aiSet(k,v){try{if(v)localStorage.setItem(k,v);else localStorage.removeItem(k)}catch(e){}}
 var AIMODELS=[['claude-haiku-5-5','Haiku — hızlı ve ucuz'],['claude-sonnet-5-5','Sonnet — dengeli (önerilen)'],['claude-opus-5-5','Opus — en güçlü, pahalı']];
-var GMODELS=[['gemini-3.8-flash','Gemini 3.8 Flash (önerilen)'],['gemini-3.6-flash','Gemini 3.6 Flash'],['gemini-3.5-flash-lite','Gemini 3.5 Flash-Lite — en ucuz']];
+var GMODELS=[['gemini-3.5-flash-lite','Gemini 3.5 Flash-Lite — ücretsiz hesapta en rahat'],['gemini-3.8-flash','Gemini 3.8 Flash'],['gemini-3.6-flash','Gemini 3.6 Flash']];
 function aiProv(){var p=aiGet(AIP,'');if(p)return p;return aiGet(AIK,'')?'claude':aiGet(GK,'')?'gemini':'claude'}
 function aiErr(t,code){var e=new Error(t);e.code=code||'api_error';return e}
 async function aiFetch(url,o){try{return await fetch(url,o)}catch(e){if(e&&e.name==='AbortError')throw e;throw aiErr("İnternet bağlantısı yok ya da API'ye ulaşılamadı",'offline')}}
@@ -828,12 +828,13 @@ async function apiSample(input,o){return aiProv()==='gemini'?gemSample(input,o):
 async function claudeSample(input,o){o=o||{};var key=aiGet(AIK,'');if(!key)throw aiErr('Önce Claude API anahtarını gir (Ayarlar)','no_key');
  var msgs=typeof input==='string'?[{role:'user',content:input}]:(input||[]).map(function(m){return{role:m.role,content:m.content}});
  var tools=o.tools||[],T=tools.map(function(t){return{name:t.name,description:t.description||'',input_schema:t.inputSchema||t.input_schema||{type:'object',properties:{}}}});
- var main=aiGet(AIM,'claude-sonnet-5-5'),model=o.modelTier==='quick'?'claude-haiku-5-5':main,text='';
+ var main=aiGet(AIM,'claude-sonnet-5-5'),model=o.modelTier==='quick'?'claude-haiku-5-5':main,text='',cw=false;
  for(var turn=0;turn<8;turn++){
   var body={model:model,max_tokens:4096,messages:msgs};if(T.length)body.tools=T;
   var r=await aiFetch('https://api.anthropic.com/v1/messages',{method:'POST',signal:o.signal,headers:{'content-type':'application/json','x-api-key':key,'anthropic-version':'2023-06-01','anthropic-dangerous-direct-browser-access':'true'},body:JSON.stringify(body)});
   if(!r.ok){var j={};try{j=await r.json()}catch(x){}var m=(j.error&&j.error.message)||('HTTP '+r.status);
-   throw aiErr(r.status===401?'Claude API anahtarı geçersiz':r.status===429?'Çok fazla istek, biraz sonra dene':/credit/i.test(m)?'Claude API hesabında kredi yok':'API hatası: '+m,r.status===429?'rate_limited':'api_error')}
+   if((r.status===429||r.status===529)&&!cw){cw=true;var ra=+(r.headers.get('retry-after')||5);if(ra<=20){note('Claude meşgul, '+ra+' sn bekleniyor…');await new Promise(function(z){setTimeout(z,ra*1000)});turn--;continue}}
+   throw aiErr(r.status===401?'Claude API anahtarı geçersiz':r.status===429?'Claude: çok fazla istek ya da limit doldu ('+m.slice(0,140)+')':/credit/i.test(m)?'Claude API hesabında kredi yok':'API hatası: '+m,r.status===429?'rate_limited':'api_error')}
   var d=await r.json(),c=d.content||[],tx=c.filter(function(b){return b.type==='text'}).map(function(b){return b.text}).join('');
   if(tx){text+=(text?'\n\n':'')+tx;if(o.onText)try{o.onText({text:text})}catch(x){}}
   var uses=c.filter(function(b){return b.type==='tool_use'});
@@ -848,14 +849,16 @@ function gSchema(s){if(!s||typeof s!=='object')return s;if(Array.isArray(s))retu
 async function gemSample(input,o){o=o||{};var key=aiGet(GK,'');if(!key)throw aiErr('Önce Gemini API anahtarını gir (Ayarlar)','no_key');
  var raw=typeof input==='string'?[{role:'user',content:input}]:(input||[]),contents=[];
  raw.forEach(function(m){var role=m.role==='assistant'?'model':'user',parts=gParts(m.content),L=contents[contents.length-1];if(L&&L.role===role)L.parts=L.parts.concat(parts);else contents.push({role:role,parts:parts})});
- var tools=o.tools||[],old=false,model=o.modelTier==='quick'?aiGet(GM+'.q','gemini-3.5-flash-lite'):aiGet(GM,'gemini-3.8-flash'),text='';
+ var waited=false,GFB=['gemini-3.5-flash-lite','gemini-2.5-flash'],tools=o.tools||[],old=false,model=o.modelTier==='quick'?aiGet(GM+'.q','gemini-3.5-flash-lite'):aiGet(GM,'gemini-3.8-flash'),text='';
  function decl(){return tools.map(function(t){var sc=t.inputSchema||t.input_schema||{type:'object',properties:{}},d={name:t.name,description:t.description||''};if(old)d.parameters=gSchema(sc);else d.parametersJsonSchema=sc;return d})}
  for(var turn=0;turn<8;turn++){
   var body={contents:contents,generationConfig:{maxOutputTokens:4096}};if(tools.length)body.tools=[{functionDeclarations:decl()}];
   var r=await aiFetch('https://generativelanguage.googleapis.com/v1beta/models/'+encodeURIComponent(model)+':generateContent',{method:'POST',signal:o.signal,headers:{'content-type':'application/json','x-goog-api-key':key},body:JSON.stringify(body)});
   if(!r.ok){var j={};try{j=await r.json()}catch(x){}var m=(j.error&&j.error.message)||('HTTP '+r.status);
    if(r.status===400&&!old&&/parametersJsonSchema|parameters_json_schema/i.test(m)){old=true;turn--;continue}
-   throw aiErr(r.status===400&&/API key/i.test(m)||r.status===403?'Gemini API anahtarı geçersiz ya da yetkisiz':r.status===404?'Model bulunamadı: '+model+' (Ayarlar’dan başka model seç)':r.status===429?'Gemini kotası doldu, biraz sonra dene':'Gemini hatası: '+m,r.status===429?'rate_limited':'api_error')}
+   if((r.status===429||r.status===404||r.status===503)&&GFB.length){var nx=GFB.shift();note(model+' yanıt vermedi ('+r.status+'), '+nx+' deneniyor…');model=nx;turn--;continue}
+   if(r.status===429&&!waited){var rd=(m.match(/retry in ([\d.]+)s/i)||[])[1];if(rd&&+rd<=20){waited=true;note('Gemini kotası: '+Math.ceil(+rd)+' sn bekleniyor…');await new Promise(function(z){setTimeout(z,(+rd+0.5)*1000)});turn--;continue}}
+   throw aiErr(r.status===400&&/API key/i.test(m)||r.status===403?'Gemini API anahtarı geçersiz ya da yetkisiz':r.status===404?'Model bulunamadı: '+model+' (Ayarlar’dan başka model seç)':r.status===429?(/limit: ?0\b|free.?tier/i.test(m)?'Bu model ücretsiz Gemini hesabında kapalı. Ayarlar’dan “Flash-Lite” ya da başka bir model seç. ':'Gemini kotası doldu. ')+'(Ayrıntı: '+m.slice(0,160)+')':'Gemini hatası: '+m.slice(0,200),'api_error')}
   var d=await r.json(),cand=(d.candidates||[])[0];if(!cand||!cand.content){if(d.promptFeedback&&d.promptFeedback.blockReason)throw aiErr('Gemini isteği engelledi: '+d.promptFeedback.blockReason);break}
   var parts=cand.content.parts||[],tx=parts.filter(function(p){return p.text&&!p.thought}).map(function(p){return p.text}).join('');
   if(tx){text+=(text?'\n\n':'')+tx;if(o.onText)try{o.onText({text:text})}catch(x){}}
@@ -865,12 +868,17 @@ async function gemSample(input,o){o=o||{};var key=aiGet(GK,'');if(!key)throw aiE
   contents.push({role:'user',parts:res})}
  return{text:text}}
 var ZK='notlarim.zoom',WK='notlarim.wscale';
+var AZ=[['g','Günlük'],['t','Görevler'],['p','Pano'],['d','Defter'],['m','Mandala'],['a','Asistan']];
+function azGet(k){return +aiGet('notlarim.az.'+k,'100')||100}
+window.__nlZoomApply=function(k){var v=azGet(k)/100;try{if(k==='g'){var el=document.getElementById('app');if(el)el.style.zoom=v===1?'':v;var sd=document.querySelector('.side,#side,aside');return}if(k==='a'){var pa=document.getElementById('pane-a');if(pa)pa.style.zoom=v===1?'':v;return}var w=window.APP&&APP.win&&APP.win[k];if(w&&w.document&&w.document.documentElement)w.document.documentElement.style.zoom=v===1?'':v}catch(e){}};
+function azAll(){AZ.forEach(function(x){window.__nlZoomApply(x[0])})}
+document.addEventListener('DOMContentLoaded',function(){setTimeout(azAll,800)});
 function aiSetup(){var o=document.getElementById('nlai');if(o)o.remove();o=document.createElement('div');o.id='nlai';
  var ck=aiGet(AIK,''),gk=aiGet(GK,''),prov=aiProv(),zoom=+(AFS&&AFS.getZoom?AFS.getZoom():aiGet(ZK,'100'))||100,ws=String(AFS&&AFS.getWidgetScale?AFS.getWidgetScale():aiGet(WK,'1'));
  function opts(L,cur){var has=L.some(function(x){return x[0]===cur});return(has?'':'<option value="'+cur+'" selected>'+cur+'</option>')+L.map(function(x){return'<option value="'+x[0]+'"'+(x[0]===cur?' selected':'')+'>'+x[1]+'</option>'}).join('')}
- o.innerHTML='<style>#nlai{position:fixed;inset:0;z-index:99997;background:rgba(20,16,32,.55);display:grid;place-items:end center;font:15px/1.5 -apple-system,"Segoe UI",Roboto,sans-serif}#nlai .b{width:100%;max-width:520px;max-height:92vh;overflow:auto;background:#fff;color:#1c1a24;border-radius:22px 22px 0 0;padding:20px 20px calc(20px + env(safe-area-inset-bottom))}#nlai h3{margin:0 0 4px;font-size:19px}#nlai h4{margin:18px 0 6px;font-size:15px}#nlai p{margin:0 0 10px;color:#5d566f;font-size:13px}#nlai input,#nlai select{width:100%;box-sizing:border-box;padding:11px;border:1px solid #d9d3e8;border-radius:12px;font:inherit;margin:0 0 8px;background:#faf9fd;color:inherit}#nlai input[type=range]{padding:0;border:0;background:none}#nlai .r{display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end;margin-top:6px}#nlai button{border:0;border-radius:12px;padding:10px 14px;font:inherit;font-weight:600;cursor:pointer}#nlai .p{background:#7b5cf0;color:#fff}#nlai .s{background:#eee9f8;color:#3a3150}#nlai .d{background:none;color:#b3261e}#nlai [hidden]{display:none!important}#nlai .seg{display:flex;gap:6px;margin-bottom:8px}#nlai .seg button{flex:1;background:#eee9f8;color:#3a3150}#nlai .seg button.on{background:#7b5cf0;color:#fff}#nlai .row{display:flex;align-items:center;gap:10px}#nlai .row b{min-width:48px;text-align:right}</style>'+
+ o.innerHTML='<style>#nlai{position:fixed;inset:0;z-index:99997;background:rgba(20,16,32,.55);display:grid;place-items:end center;font:15px/1.5 -apple-system,"Segoe UI",Roboto,sans-serif}#nlai .b{width:100%;max-width:520px;max-height:92vh;overflow:auto;background:#fff;color:#1c1a24;border-radius:22px 22px 0 0;padding:20px 20px calc(20px + env(safe-area-inset-bottom))}#nlai h3{margin:0 0 4px;font-size:19px}#nlai h4{margin:18px 0 6px;font-size:15px}#nlai p{margin:0 0 10px;color:#5d566f;font-size:13px}#nlai input,#nlai select{width:100%;box-sizing:border-box;padding:11px;border:1px solid #d9d3e8;border-radius:12px;font:inherit;margin:0 0 8px;background:#faf9fd;color:inherit}#nlai input[type=range]{padding:0;border:0;background:none}#nlai .r{display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end;margin-top:6px}#nlai button{border:0;border-radius:12px;padding:10px 14px;font:inherit;font-weight:600;cursor:pointer}#nlai .p{background:#7b5cf0;color:#fff}#nlai .s{background:#eee9f8;color:#3a3150}#nlai .d{background:none;color:#b3261e}#nlai [hidden]{display:none!important}#nlai .seg{display:flex;gap:6px;margin-bottom:8px}#nlai .seg button{flex:1;background:#eee9f8;color:#3a3150}#nlai .seg button.on{background:#7b5cf0;color:#fff}#nlai .row{display:flex;align-items:center;gap:10px}#nlai .azr{margin-bottom:6px}#nlai .azr button{padding:6px 12px}#nlai .row b{min-width:48px;text-align:right}</style>'+
  '<div class="b"><h3>⚙ Ayarlar</h3><p>Sürüm '+(window.NOTLARIM&&NOTLARIM.v||'')+'</p>'+
- '<h4>Yazı boyutu (uygulama)</h4><div class="row"><span style="font-size:12px">A</span><input id="nlz" type="range" min="70" max="170" step="5" value="'+zoom+'"><span style="font-size:20px">A</span><b id="nlzv">%'+zoom+'</b></div>'+(AFS&&AFS.setZoom?'':'<p>Bu ayar telefondaki uygulamada çalışır.</p>')+
+ '<h4>Yazı boyutu (uygulama)</h4><div class="row"><span style="font-size:12px">A</span><input id="nlz" type="range" min="50" max="170" step="5" value="'+zoom+'"><span style="font-size:20px">A</span><b id="nlzv">%'+zoom+'</b></div>'+(AFS&&AFS.setZoom?'':'<p>Bu ayar telefondaki uygulamada çalışır.</p>')+'<h4>Uygulama başına yazı boyutu</h4><p>Genel boyutun üstüne, her uygulamayı ayrıca büyütüp küçültür.</p><div id="nlaz">'+AZ.map(function(x){var v=azGet(x[0]);return'<div class="row azr" data-k="'+x[0]+'"><span style="min-width:78px">'+x[1]+'</span><button class="s azm" data-d="-5">A−</button><b class="azv" style="min-width:52px;text-align:center">%'+v+'</b><button class="s azp" data-d="5">A+</button></div>'}).join('')+'</div>'+
  (AFS&&AFS.setWidgetScale?'<h4>Widget yazı boyutu</h4>':'')+'<div class="seg" id="nlws"'+(AFS&&AFS.setWidgetScale?'':' hidden')+'>'+[['0.85','Küçük'],['1','Normal'],['1.15','Büyük'],['1.3','Çok büyük']].map(function(x){return'<button data-w="'+x[0]+'" class="'+(String(+x[0])===String(+ws)?'on':'')+'">'+x[1]+'</button>'}).join('')+'</div>'+
  '<h4>🔑 Asistan</h4><p>Asistan yalnızca sen gönderdiğinde internete çıkar; anahtarlar yalnızca bu telefonda saklanır, ücret API hesabından düşer.</p>'+
  '<div class="seg" id="nlpv"><button data-p="claude" class="'+(prov==='claude'?'on':'')+'">Claude</button><button data-p="gemini" class="'+(prov==='gemini'?'on':'')+'">Gemini</button></div>'+
@@ -880,6 +888,7 @@ function aiSetup(){var o=document.getElementById('nlai');if(o)o.remove();o=docum
  document.body.appendChild(o);o.onclick=function(e){if(e.target===o)o.remove()};
  var $=function(id){return document.getElementById(id)};
  $('nlz').oninput=function(){var v=+this.value;$('nlzv').textContent='%'+v;aiSet(ZK,String(v));try{if(AFS&&AFS.setZoom)AFS.setZoom(v)}catch(e){}};
+ $('nlaz').onclick=function(e){var b=e.target.closest('[data-d]');if(!b)return;var r=b.closest('[data-k]'),k=r.dataset.k,v=Math.max(60,Math.min(160,azGet(k)+(+b.dataset.d)));aiSet('notlarim.az.'+k,String(v));r.querySelector('.azv').textContent='%'+v;window.__nlZoomApply(k)};
  $('nlws').onclick=function(e){var b=e.target.closest('[data-w]');if(!b)return;[].forEach.call(this.children,function(x){x.classList.toggle('on',x===b)});aiSet(WK,b.dataset.w);try{if(AFS&&AFS.setWidgetScale)AFS.setWidgetScale(b.dataset.w)}catch(x){}note('Widget yazı boyutu ayarlandı')};
  $('nlpv').onclick=function(e){var b=e.target.closest('[data-p]');if(!b)return;prov=b.dataset.p;[].forEach.call(this.children,function(x){x.classList.toggle('on',x===b)});$('nlpc').hidden=prov!=='claude';$('nlpg').hidden=prov!=='gemini'};
  function v(id,cur){var x=$(id).value.trim();return x==='••••••••'?cur:x}
@@ -904,6 +913,8 @@ window.__docData=function(id){var v=store.get(id);return v&&!v.__gone?clone(v):n
 window.__openPath=function(abs,n){n=n||0;var rel=String(abs||'');if(AROOT&&rel.indexOf(AROOT+'/')===0)rel=rel.slice(AROOT.length+1);var id=idOf.get(rel);
  if(!id&&n<40&&/^(Pano|Defter|Günlük|Mandala)\//.test(rel)){setTimeout(function(){window.__openPath(abs,n+1)},300);return}
  if(typeof window.__hubOpen==='function')window.__hubOpen(rel,id||null);else if(n<40)setTimeout(function(){window.__openPath(abs,n+1)},300)};
+window.__writeRel=async function(p,t){await READY;var r=await writeAny(p,t);setTimeout(function(){try{poll()}catch(e){}},300);return r};
+window.__listRel=async function(p){await READY;var l=await listDir(p);return(l||[]).map(function(e){return{name:e.name,dir:e.kind==='directory'}})};
 window.__readRel=async function(p){await READY;return readText(p)};
 window.__openUrl=function(u){try{if(AFS&&AFS.openUrl){AFS.openUrl(u);return}}catch(e){}window.open(u,'_blank')};
 window.claude={use:function(n){
@@ -913,7 +924,7 @@ window.claude={use:function(n){
  if(n==='assets')return READY.then(function(){return ASSETS});
  if(n==='desktop')return READY.then(function(){return DESK});
  return Promise.resolve(null)}};
-window.NOTLARIM={local:true,v:'1 Ara 01:30',aiSetup:aiSetup,ai:function(){return window.__aiOn}};window.__NL={useRoot:function(h){return useRoot(h)},poll:function(){return poll()},store:store,flush:function(){return chain}};
+window.NOTLARIM={local:true,v:'1 Ara 02:15',aiSetup:aiSetup,ai:function(){return window.__aiOn}};window.__NL={useRoot:function(h){return useRoot(h)},poll:function(){return poll()},store:store,flush:function(){return chain}};
 
 /* ---- klasör kapısı ---- */
 var gate=document.createElement('div');gate.id='nlgate';
@@ -1899,7 +1910,7 @@ function appFrame(k){if(APP.fr[k])return;var box=$("pane-"+k);APP.fr[k]=1;box.in
  Promise.resolve(APPSRC[k]).then(function(t){
   var boot='<script>'+HUB_BOOT+'<\/script>';
   var i=t.search(/<head[^>]*>/i);t=i>-1?t.replace(/<head[^>]*>/i,function(m){return m+boot}):boot+t;
-  var f=document.createElement("iframe");f.title=APPN[k];f.onload=function(){hbFlush(k)};f.setAttribute("allow","clipboard-write");f.srcdoc=t;box.innerHTML="";box.appendChild(f);APP.win[k]=f.contentWindow
+  var f=document.createElement("iframe");f.title=APPN[k];f.onload=function(){hbFlush(k);try{window.__nlZoomApply(k)}catch(e){}};f.setAttribute("allow","clipboard-write");f.srcdoc=t;box.innerHTML="";box.appendChild(f);APP.win[k]=f.contentWindow
  }).catch(function(){APP.fr[k]=0;box.innerHTML='<div class="aload">Yüklenemedi. <button class="btn b" id="aretry'+k+'">Tekrar dene</button></div>';$("aretry"+k).onclick=function(){appFrame(k)}})}
 function appGo(k){
  if(k!=="g"&&$("sheet").classList.contains("on"))$("save").click();
@@ -1951,7 +1962,8 @@ function ctxText(){var n=new Date();return"Şu an: "+n.toLocaleDateString("tr-TR
 var AS_SYS="Sen kullanıcının kişisel asistanı ve koçusun. Onun günlüğünü, Mandala hedef tablosunu (Harada yöntemi: 8 alan, her alanda 8 alışkanlık, günlük işaretler) ve Defter notlarını aşağıdaki verilerden biliyorsun.\n"+
  "Görevin: hedeflerini takip etmek, ilerlemeyi fark ettirmek, ihmal edilen alanları nazikçe hatırlatmak, somut ve uygulanabilir tavsiyeler vermek ve düşündüren sorular sormak.\n"+
  "Kurallar: Türkçe yaz. Kısa ve sıcak ol (genelde 3-8 cümle ya da kısa bir madde listesi). Bir mesajda en fazla 2 soru sor. Hafif rehberlik et; hazır plan dayatmak yerine kendi sonucuna varmasına yardım eden sorular tercih et. Yalnızca verilere dayan, veride olmayanı biliyormuş gibi yapma, uydurma. Vaaz verme, yargılama. Tıbbi ya da psikolojik teşhis koyma; ciddi bir sıkıntı görürsen bir yakınıyla ya da bir uzmanla konuşmasını öner. Markdown kullanabilirsin (kalın, madde listesi).\n"+
- "Araçların: defter_not_ekle, defter_kart_ekle ve defter_sayfa_oku. Kullanıcı Defter'e not ya da kart eklemeni isterse ya da önerini onaylarsa bunları kullan; kendiliğinden ekleme, önce öner. Kartlarda soru kısa ve net, cevap kısa olsun; uygun bir kategori etiketi ekle (ör. ingilizce, tarih, felsefe). Ekledikten sonra neyi hangi sayfaya eklediğini bir cümleyle söyle.";
+ "Tüm uygulamalara dokunabilirsin: notlarda_ara ve dosya_oku ile her şeyi bulup okursun; pano_not_ekle (Keep notları, başlıklı nota ekleme, alışveriş listesi), gorev_ekle / gorev_tamamla (Görevler; tarih/saat verirsen hatırlatıcı kurulur), gunluk_yaz, sayac_ekle, dosya_duzenle (düzeltme, silme) ile değişiklik yaparsın. Kullanıcı açıkça bir şey eklemeni, değiştirmeni ya da tamamlamanı isterse doğrudan yap ve bitince ne yaptığını bir cümleyle söyle; kendi fikrinle bir şey yapacaksan önce öner. Silme ya da büyük değişiklikten önce onay al. Bugünün tarihi verilerin başında yazıyor; “yarın”, “cuma” gibi ifadeleri buna göre YYYY-MM-DD tarihe çevir.\n"+
+ "Defter araçların: defter_not_ekle, defter_kart_ekle ve defter_sayfa_oku. Kullanıcı Defter'e not ya da kart eklemeni isterse ya da önerini onaylarsa bunları kullan; kendiliğinden ekleme, önce öner. Kartlarda soru kısa ve net, cevap kısa olsun; uygun bir kategori etiketi ekle (ör. ingilizce, tarih, felsefe). Ekledikten sonra neyi hangi sayfaya eklediğini bir cümleyle söyle.";
 function asMsgs(extra){var base=[{role:"user",content:AS_SYS+"\n\n=== VERİLER ===\n"+ctxText()+"\n=== VERİLER SONU ===\n\nŞimdiye kadarki sohbetimiz aşağıda devam ediyor."},{role:"assistant",content:"Anladım, verileri inceledim. Hazırım."}];
  AS.msgs.slice(-16).forEach(function(m){base.push({role:m.r==="u"?"user":"assistant",content:String(m.t).slice(0,1800)})});
  if(extra)base.push({role:"user",content:extra});
@@ -1991,6 +2003,57 @@ var AS_TOOLS=[
    return{sayfa:r.page.title,var_mi:!!(r.page.blocks&&r.page.blocks.length),icerik:fl(r.page.blocks,0,[]).join("\n").slice(0,6000)}}}
 ];
 
+/* ===== asistan: tüm uygulamalara dokunan araçlar (md dosyaları üzerinden) ===== */
+var NLD=["Pano","Pano/Arşiv","Günlük","Defter","Defter/Günler","Görevler","Mandala","Mandala/Kayıtlar"];
+function nlOk(p){p=String(p||"").replace(/^\/+/,"");if(!p||/(^|\/)\.\.(\/|$)/.test(p)||!/\.md$/i.test(p)||!NLD.some(function(d){return p.indexOf(d+"/")===0&&p.slice(d.length+1).indexOf("/")<0}))throw new Error("Geçersiz yol: "+p+" (örnek: Pano/kitap.md, Görevler/Gelen Kutusu.md)");return p}
+function nlRead(p){return window.__readRel(p).catch(function(){return null})}
+function nlWrite(p,t){return window.__writeRel(p,t)}
+function nlSafe(s){var x=String(s).replace(/[\\/:*?"<>|#^\[\]\r\n\t]/g," ").replace(/\s+/g," ").trim();return(x.length>60?x.slice(0,60).trim():x)||"Not"}
+function nlUniq(dir,name){return window.__listRel(dir).then(function(L){var have={};L.forEach(function(e){have[e.name.toLocaleLowerCase("tr")]=1});var n=name,k=2;while(have[(n+".md").toLocaleLowerCase("tr")])n=name+" "+(k++);return dir+"/"+n+".md"})}
+function nlFm(t){var m=String(t||"").match(/^---\n([\s\S]*?)\n---/);var o={};if(m)m[1].split("\n").forEach(function(l){var k=l.match(/^([\w-]+):\s*(.*)$/);if(k)o[k[1]]=k[2].replace(/^"(.*)"$/,"$1")});return o}
+function nlBody(t){return String(t||"").replace(/^---\n[\s\S]*?\n---\n?/,"")}
+function nlTitle(p,t){var f=nlFm(t);return f.title||p.split("/").pop().replace(/\.md$/,"")}
+function nlYmd(d){d=d||new Date();return d.getFullYear()+"-"+("0"+(d.getMonth()+1)).slice(-2)+"-"+("0"+d.getDate()).slice(-2)}
+function nlRid(){return Math.random().toString(36).slice(2,10)}
+AS_TOOLS.push(
+ {name:"notlarda_ara",description:"Tüm uygulamalarda (Pano, Günlük, Defter, Görevler, Mandala) md dosyalarında metin arar. Bir notu, görevi ya da girişi bulmak için önce bunu kullan.",
+  inputSchema:{type:"object",properties:{sorgu:{type:"string",description:"Aranacak kelime ya da ifade"}},required:["sorgu"]},
+  execute:function(inp){var q=String(inp&&inp.sorgu||"").toLocaleLowerCase("tr").trim();if(!q)throw new Error("Sorgu boş");var hits=[];
+   return NLD.reduce(function(pr,d){return pr.then(function(){return window.__listRel(d).then(function(L){return L.filter(function(e){return !e.dir&&/\.md$/.test(e.name)}).reduce(function(p2,e){return p2.then(function(){if(hits.length>=30)return;var path=d+"/"+e.name;return nlRead(path).then(function(t){if(t==null)return;var b=nlBody(t),lt=(e.name+"\n"+b).toLocaleLowerCase("tr"),i=lt.indexOf(q);if(i<0)return;var bi=b.toLocaleLowerCase("tr").indexOf(q);hits.push({yol:path,uygulama:d.split("/")[0],baslik:nlTitle(path,t),parca:bi<0?b.slice(0,160):b.slice(Math.max(0,bi-80),bi+120)})})})},Promise.resolve())}).catch(function(){})})},Promise.resolve()).then(function(){return{sonuc_sayisi:hits.length,sonuclar:hits}})}},
+ {name:"dosya_oku",description:"Bir notun ya da dosyanın tam içeriğini okur (yol notlarda_ara sonucundan gelir, örn. Pano/kitap.md, Görevler/İş.md).",
+  inputSchema:{type:"object",properties:{yol:{type:"string"}},required:["yol"]},
+  execute:function(inp){var p=nlOk(inp.yol);return nlRead(p).then(function(t){if(t==null)throw new Error("Dosya yok: "+p);return{yol:p,icerik:t.slice(0,9000)}})}},
+ {name:"pano_not_ekle",description:"Pano'ya (Keep benzeri notlar) yazar. baslik verilirse ve o başlıkta not varsa sonuna ekler, yoksa o başlıkla yeni not açar. baslik yoksa yeni not.",
+  inputSchema:{type:"object",properties:{metin:{type:"string"},baslik:{type:"string",description:"Notun başlığı (ör. Alışveriş, kitap). İsteğe bağlı."},liste:{type:"boolean",description:"true ise her satır onay kutulu madde olur"}},required:["metin"]},
+  execute:function(inp){var txt=String(inp.metin||"").trim();if(!txt)throw new Error("Metin boş");if(inp.liste)txt=txt.split(/\n|,\s*/).filter(Boolean).map(function(x){return"- [ ] "+x.replace(/^[-*]\s*(\[.\]\s*)?/,"")}).join("\n");var bt=String(inp.baslik||"").trim();
+   return window.__listRel("Pano").then(function(L){var files=L.filter(function(e){return !e.dir&&/\.md$/.test(e.name)});
+    return files.reduce(function(pr,e){return pr.then(function(found){if(found||!bt)return found;var p="Pano/"+e.name;return nlRead(p).then(function(t){return t!=null&&nlTitle(p,t).toLocaleLowerCase("tr")===bt.toLocaleLowerCase("tr")?{p:p,t:t}:null})})},Promise.resolve(null))}).then(function(f){
+    if(f){var L=f.t.replace(/\s+$/,"").split("\n"),k=L.length;while(k>0&&(!L[k-1].trim()||/^!\[\[/.test(L[k-1].trim())))k--;var out=L.slice(0,k).join("\n")+"\n"+txt+"\n"+(k<L.length?"\n"+L.slice(k).filter(function(x){return x.trim()}).join("\n")+"\n":"");
+     return nlWrite(f.p,out).then(function(){AS_ACTS.push("Pano · “"+nlTitle(f.p,f.t)+"” notuna eklendi");return{ok:true,yol:f.p,islem:"eklendi"}})}
+    return nlUniq("Pano",nlSafe(bt||txt.split("\n")[0])).then(function(p){return nlWrite(p,(bt?"---\ntitle: "+JSON.stringify(bt)+"\n---\n":"")+txt+"\n").then(function(){AS_ACTS.push("Pano · yeni not"+(bt?" “"+bt+"”":""));return{ok:true,yol:p,islem:"yeni not"}})})})}},
+ {name:"gorev_ekle",description:"Görevler'e (Todoist benzeri) görev ekler. Tarih/saat verirsen hatırlatıcı da kurulur.",
+  inputSchema:{type:"object",properties:{baslik:{type:"string"},tarih:{type:"string",description:"YYYY-MM-DD (isteğe bağlı)"},saat:{type:"string",description:"HH:MM (isteğe bağlı)"},proje:{type:"string",description:"Proje adı; yoksa Gelen Kutusu"},oncelik:{type:"integer",description:"1 (en yüksek) - 3; isteğe bağlı"},tekrar:{type:"string",description:"ör. her gün, her hafta, her ay, her pazartesi, hafta içi"},etiketler:{type:"array",items:{type:"string"}}},required:["baslik"]},
+  execute:function(inp){var pr=String(inp.proje||"Gelen Kutusu").trim()||"Gelen Kutusu";var p=nlOk("Görevler/"+nlSafe(pr)+".md");
+   if(inp.tarih&&!/^\d{4}-\d{2}-\d{2}$/.test(inp.tarih))throw new Error("tarih YYYY-MM-DD olmalı");if(inp.saat&&!/^\d{1,2}:\d{2}$/.test(inp.saat))throw new Error("saat HH:MM olmalı");
+   var line="- [ ] "+String(inp.baslik).replace(/\s+/g," ").trim()+(inp.tarih?" 📅 "+inp.tarih:(inp.saat?" 📅 "+nlYmd():""))+(inp.saat?" ⏰ "+inp.saat.replace(/^(\d):/,"0$1:"):"")+(inp.tekrar?" 🔁 "+inp.tekrar:"")+({1:" 🔺",2:" ⏫",3:" 🔼"}[inp.oncelik]||"")+(inp.etiketler||[]).map(function(x){return" #"+String(x).replace(/^#|\s+/g,"")}).join("")+" ➕ "+nlYmd()+" ^"+nlRid();
+   return nlRead(p).then(function(cur){cur=cur||"# "+pr+"\n\n";if(!/\n$/.test(cur))cur+="\n";return nlWrite(p,cur+line+"\n")}).then(function(){AS_ACTS.push("Görev · "+inp.baslik+(inp.tarih?" · "+inp.tarih:"")+(inp.saat?" "+inp.saat:"")+" · "+pr);return{ok:true,yol:p,satir:line}})}},
+ {name:"gorev_tamamla",description:"Açık bir görevi tamamlandı işaretler. gorev: görev metninden ayırt edici bir parça.",
+  inputSchema:{type:"object",properties:{gorev:{type:"string"},proje:{type:"string",description:"Biliniyorsa proje adı"}},required:["gorev"]},
+  execute:function(inp){var q=String(inp.gorev).toLocaleLowerCase("tr");return window.__listRel("Görevler").then(function(L){var fs=L.filter(function(e){return !e.dir&&/\.md$/.test(e.name)&&e.name!=="Sayaçlar.md"&&(!inp.proje||e.name.toLocaleLowerCase("tr")===(inp.proje+".md").toLocaleLowerCase("tr"))});
+   return fs.reduce(function(pr,e){return pr.then(function(done){if(done)return done;var p="Görevler/"+e.name;return nlRead(p).then(function(t){if(t==null)return null;var A=t.split("\n");for(var i=0;i<A.length;i++){if(/^\s*[-*] \[ \] /.test(A[i])&&A[i].toLocaleLowerCase("tr").indexOf(q)>=0){var l=A[i].replace("[ ]","[x]"),m=l.match(/(\s\^[\w-]+)\s*$/);A[i]=m?l.slice(0,m.index)+" ✅ "+nlYmd()+m[1]:l.replace(/\s+$/,"")+" ✅ "+nlYmd();var title=A[i];return nlWrite(p,A.join("\n")).then(function(){AS_ACTS.push("Görev tamamlandı · "+inp.gorev);return{ok:true,yol:p,satir:title}})}}return null})})},Promise.resolve(null)).then(function(r){if(!r)throw new Error("Açık görev bulunamadı: "+inp.gorev);return r})})}},
+ {name:"gunluk_yaz",description:"Günlük'e yeni bir giriş yazar (kullanıcının ağzından, onun isteğiyle).",
+  inputSchema:{type:"object",properties:{metin:{type:"string"},baslik:{type:"string"}},required:["metin"]},
+  execute:function(inp){var d=new Date(),nm=nlYmd(d)+" "+("0"+d.getHours()).slice(-2)+("0"+d.getMinutes()).slice(-2)+(inp.baslik?" "+nlSafe(inp.baslik):"");
+   return nlUniq("Günlük",nm).then(function(p){return nlWrite(p,String(inp.metin).trim()+"\n").then(function(){AS_ACTS.push("Günlük · yeni giriş"+(inp.baslik?" “"+inp.baslik+"”":""));return{ok:true,yol:p}})})}},
+ {name:"sayac_ekle",description:"Sayaç ekler: doğum günü, yıldönümü, geri sayım ya da gün sayacı (bir şeyden beri geçen gün).",
+  inputSchema:{type:"object",properties:{baslik:{type:"string"},tarih:{type:"string",description:"YYYY-MM-DD (doğum günü/yıldönümünde ilk tarih)"},tur:{type:"string",enum:["geri sayım","yıldönümü","doğum günü","gün sayacı"]}},required:["baslik","tarih","tur"]},
+  execute:function(inp){if(!/^\d{4}-\d{2}-\d{2}$/.test(inp.tarih))throw new Error("tarih YYYY-MM-DD olmalı");var p="Görevler/Sayaçlar.md",line="- [sayaç:"+inp.tur+"] "+String(inp.baslik).trim()+" 📅 "+inp.tarih+" 🎨 "+Math.floor(Math.random()*7)+" ^"+nlRid();
+   return nlRead(p).then(function(cur){cur=cur||"";if(cur&&!/\n$/.test(cur))cur+="\n";return nlWrite(p,cur+line+"\n")}).then(function(){AS_ACTS.push("Sayaç · "+inp.baslik);setTimeout(function(){try{cntLoad()}catch(e){}},800);return{ok:true}})}},
+ {name:"dosya_duzenle",description:"Bir md dosyasında bir metni başka bir metinle değiştirir (düzeltme, silme, taşıma için). eski metin dosyada tam olarak bir kez geçmeli; önce dosya_oku ile oku. Silmek için yeni boş olabilir. Büyük ya da geri alınamaz değişikliklerden önce kullanıcıya sor.",
+  inputSchema:{type:"object",properties:{yol:{type:"string"},eski:{type:"string"},yeni:{type:"string"}},required:["yol","eski","yeni"]},
+  execute:function(inp){var p=nlOk(inp.yol);return nlRead(p).then(function(t){if(t==null)throw new Error("Dosya yok: "+p);var n=t.split(inp.eski).length-1;if(n!==1)throw new Error(n?"Bu metin dosyada "+n+" kez geçiyor; daha uzun ve benzersiz bir parça ver":"Metin dosyada bulunamadı; önce dosya_oku ile tam metni al");
+   return nlWrite(p,t.replace(inp.eski,inp.yeni)).then(function(){AS_ACTS.push("Düzenlendi · "+p);return{ok:true,yol:p}})})}}
+);
 /* ===== asistan: sohbet ===== */
 var AS={msgs:[],u:0,busy:false,ctl:null,sess:null,pt:0};
 try{var asj=JSON.parse(localStorage.getItem("gunluk:asst")||"null");if(asj){AS.msgs=asj.m||[];AS.u=asj.u||0}}catch(x){}
@@ -2003,7 +2066,7 @@ function asRender(){var lg=$("alog");if(!lg)return;
  lg.innerHTML=AS.msgs.map(function(m,i){var act="";
   if(m.r==="a"&&m.s&&lastS[m.s]===i&&!m.saved)act='<div class="aact"><button type="button" class="chip" data-asave="'+esc(m.s)+'">Günlüğe kaydet</button></div>';
   if(m.saved&&lastS[m.s]===i)act='<div class="aact"><span class="asaved">✓ Günlüğe kaydedildi</span></div>';
-  if(m.acts&&m.acts.length)act='<div class="aact">'+m.acts.map(function(x){return'<span class="asaved">📒 '+esc(x)+'</span>'}).join(" ")+' <button type="button" class="chip" data-ago="d">Defter\'de aç</button></div>'+act;
+  if(m.acts&&m.acts.length)act='<div class="aact">'+m.acts.map(function(x){return'<span class="asaved">📒 '+esc(x)+'</span>'}).join(" ")+''+(m.acts.some(function(x){return /Defter|kart/i.test(x)})?' <button type="button" class="chip" data-ago="d">Defter\'de aç</button>':'')+'</div>'+act;
   return'<div class="amsg '+(m.r==="u"?"me":"ai")+'">'+(m.k&&m.r==="a"&&(i===0||AS.msgs[i-1].s!==m.s)?'<div class="atag">'+esc(ASK[m.k]||"")+'</div>':'')+'<div class="abub">'+(m.r==="u"?esc(m.t).replace(/\n/g,"<br>"):'<div class="mdx">'+md(m.t||"")+'</div>')+'</div>'+act+'</div>'}).join("")+(AS.busy?'<div class="amsg ai"><div class="abub" id="alive"><span class="adots"><i></i><i></i><i></i></span></div></div>':'');
  lg.scrollTop=lg.scrollHeight}
 function asRun(extra,meta){if(AS.busy)return;if(!sample){NOTLARIM.aiSetup();return}
@@ -2012,7 +2075,7 @@ function asRun(extra,meta){if(AS.busy)return;if(!sample){NOTLARIM.aiSetup();retu
   fin=((r&&r.text)||fin||"").trim();AS.busy=false;$("astop").hidden=true;if(!fin&&AS_ACTS.length)fin="Defter'e ekledim.";if(fin){var m={r:"a",t:fin,ts:Date.now()};if(AS_ACTS.length)m.acts=AS_ACTS.slice();if(meta){if(meta.s)m.s=meta.s;if(meta.k)m.k=meta.k}AS.msgs.push(m);asStore(true)}asRender()
  }).catch(function(e){AS.busy=false;$("astop").hidden=true;
   if(e&&e.name==="AbortError"){if(fin){AS.msgs.push({r:"a",t:fin+" …",ts:Date.now(),s:meta&&meta.s});asStore(true)}asRender();return}
-  var msg=e&&e.code==="not_granted"?"İzin verilmedi.":e&&e.code==="rate_limited"?"Çok fazla istek. Biraz sonra tekrar dene.":(e&&e.message?e.message:"Bir şey ters gitti. Tekrar dene.");asRender();toast(msg)})}
+  var msg=e&&e.code==="not_granted"?"İzin verilmedi.":(e&&e.message?e.message:"Bir şey ters gitti. Tekrar dene.");asRender();toast(msg)})}
 function asSend(){var ta=$("ain"),t=ta.value.trim();if(!t||AS.busy)return;ta.value="";asGrow();
  var s=AS.sess&&Date.now()-AS.sess.t<3*3600e3?AS.sess.id:null,m={r:"u",t:t,ts:Date.now()};if(s){m.s=s;AS.sess.t=Date.now()}
  AS.msgs.push(m);asStore(true);asRun(null,s?{s:s}:null)}
