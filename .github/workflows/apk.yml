@@ -53,6 +53,9 @@ jobs:
             <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="29" />
             <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
             <uses-permission android:name="android.permission.INTERNET" />
+            <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+            <uses-permission android:name="android.permission.USE_EXACT_ALARM" />
+            <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" android:maxSdkVersion="32" />
             <queries>
               <intent><action android:name="android.media.action.IMAGE_CAPTURE" /></intent>
             </queries>
@@ -67,6 +70,22 @@ jobs:
               <activity android:name=".NoteActivity" android:exported="false" android:theme="@style/Alt" android:excludeFromRecents="true" android:taskAffinity=".not" />
               <activity android:name=".PickActivity" android:exported="false" android:theme="@style/Alt" android:excludeFromRecents="true" android:taskAffinity=".sec" />
               <activity android:name=".CaptureActivity" android:exported="false" android:theme="@style/Alt" android:excludeFromRecents="true" android:taskAffinity=".yakala" />
+              <activity android:name=".ActActivity" android:exported="false" android:theme="@android:style/Theme.Translucent.NoTitleBar" android:excludeFromRecents="true"
+                  android:taskAffinity=".act" android:noHistory="true" />
+              <receiver android:name=".Reminders" android:exported="true">
+                <intent-filter>
+                  <action android:name="android.intent.action.BOOT_COMPLETED" />
+                  <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+                </intent-filter>
+              </receiver>
+              <receiver android:name=".CardWidget" android:exported="false" android:label="Notlarım: Kartlar">
+                <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
+                <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_cards_info" />
+              </receiver>
+              <receiver android:name=".CounterWidget" android:exported="false" android:label="Notlarım: Sayaçlar">
+                <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
+                <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_counters_info" />
+              </receiver>
               <service android:name=".ListService" android:exported="false" android:permission="android.permission.BIND_REMOTEVIEWS" />
               <receiver android:name=".QuickWidget" android:exported="false" android:label="Notlarım: Hızlı ekle">
                 <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
@@ -84,6 +103,36 @@ jobs:
           </manifest>
           EOF_NOTLARIM
           mkdir -p "app/src/main/java/com/emre/notlarim"
+          cat > "app/src/main/java/com/emre/notlarim/ActActivity.java" <<'EOF_NOTLARIM'
+          package com.emre.notlarim;
+
+          import android.app.Activity;
+          import android.content.Intent;
+          import android.os.Bundle;
+          import android.widget.Toast;
+
+          /** Widget liste dokunuşlarını yönlendirir: görevi tikle, notu aç ya da uygulamayı aç. Görünmez. */
+          public class ActActivity extends Activity {
+              @Override
+              protected void onCreate(Bundle b) {
+                  super.onCreate(b);
+                  Intent in = getIntent();
+                  String op = in.getStringExtra("op"), path = in.getStringExtra("path"), tab = in.getStringExtra("tab");
+                  if ("tick".equals(op)) {
+                      String r = Store.tick(this, in.getStringExtra("file"), in.getStringExtra("tid"), in.getStringExtra("line"));
+                      if (r != null) Toast.makeText(this, r, Toast.LENGTH_SHORT).show();
+                      Store.updateAll(this);
+                      Reminders.scheduleAsync(this);
+                  } else if (path != null) {
+                      startActivity(new Intent(this, NoteActivity.class).putExtras(in).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+                  } else {
+                      startActivity(new Intent(this, MainActivity.class).putExtra("tab", tab == null ? "gunluk" : tab).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+                  }
+                  finish();
+                  overridePendingTransition(0, 0);
+              }
+          }
+          EOF_NOTLARIM
           cat > "app/src/main/java/com/emre/notlarim/CaptureActivity.java" <<'EOF_NOTLARIM'
           package com.emre.notlarim;
 
@@ -179,6 +228,260 @@ jobs:
               }
           }
           EOF_NOTLARIM
+          cat > "app/src/main/java/com/emre/notlarim/CardWidget.java" <<'EOF_NOTLARIM'
+          package com.emre.notlarim;
+
+          import android.appwidget.AppWidgetManager;
+          import android.appwidget.AppWidgetProvider;
+          import android.content.ComponentName;
+          import android.content.Context;
+          import android.content.Intent;
+          import android.content.SharedPreferences;
+          import android.util.TypedValue;
+          import android.view.View;
+          import android.widget.RemoteViews;
+
+          import java.util.List;
+
+          /** Ana ekranda kart çalışma: ön yüz → cevabı göster → Tekrar/Zor/İyi/Kolay. */
+          public class CardWidget extends AppWidgetProvider {
+              static final String SHOW = "com.emre.notlarim.KART_GOSTER", GRADE = "com.emre.notlarim.KART_PUAN", SKIP = "com.emre.notlarim.KART_ATLA";
+              static final int[] GB = {R.id.k_g0, R.id.k_g1, R.id.k_g2, R.id.k_g3};
+              static final String[] GL = {"Tekrar", "Zor", "İyi", "Kolay"};
+
+              static Cards.Card pick(Context c, List<Cards.Card> due) {
+                  SharedPreferences sp = c.getSharedPreferences("n", Context.MODE_PRIVATE);
+                  String key = sp.getString("card_key", "");
+                  for (Cards.Card k : due) if ((k.file.getName() + "|" + k.id).equals(key)) return k;
+                  if (due.isEmpty()) return null;
+                  Cards.Card k = due.get(0);
+                  sp.edit().putString("card_key", k.file.getName() + "|" + k.id).putBoolean("card_show", false).apply();
+                  return k;
+              }
+
+              @Override
+              public void onUpdate(Context c, AppWidgetManager m, int[] ids) {
+                  List<Cards.Card> due = Cards.due(c);
+                  Cards.Card k = pick(c, due);
+                  boolean show = c.getSharedPreferences("n", Context.MODE_PRIVATE).getBoolean("card_show", false);
+                  float sc = Store.scale(c);
+                  RemoteViews v = new RemoteViews(c.getPackageName(), R.layout.widget_cards);
+                  v.setTextViewText(R.id.k_head, due.isEmpty() ? "Kartlar" : "Kartlar · " + due.size() + " bekliyor");
+                  v.setOnClickPendingIntent(R.id.k_open, W.app(c, "defter", 61));
+                  v.setTextViewTextSize(R.id.k_front, TypedValue.COMPLEX_UNIT_SP, 17 * sc);
+                  v.setTextViewTextSize(R.id.k_back, TypedValue.COMPLEX_UNIT_SP, 15 * sc);
+                  if (k == null) {
+                      v.setTextViewText(R.id.k_front, "Bekleyen kart yok 🎉");
+                      v.setTextViewText(R.id.k_page, "Defter'de bir bloğa #card ekle");
+                      v.setViewVisibility(R.id.k_back, View.GONE);
+                      v.setViewVisibility(R.id.k_show, View.GONE);
+                      v.setViewVisibility(R.id.k_grades, View.GONE);
+                      v.setOnClickPendingIntent(R.id.k_front, W.app(c, "defter", 62));
+                  } else {
+                      v.setTextViewText(R.id.k_front, k.front.isEmpty() ? "(boş kart)" : k.front);
+                      v.setTextViewText(R.id.k_page, (k.fresh ? "yeni · " : "") + k.page);
+                      v.setOnClickPendingIntent(R.id.k_front, W.bc(c, CardWidget.class, SHOW, 63, null));
+                      v.setOnClickPendingIntent(R.id.k_show, W.bc(c, CardWidget.class, SHOW, 64, null));
+                      v.setOnClickPendingIntent(R.id.k_skip, W.bc(c, CardWidget.class, SKIP, 65, null));
+                      if (show) {
+                          v.setViewVisibility(R.id.k_back, View.VISIBLE);
+                          v.setTextViewText(R.id.k_back, k.back.isEmpty() ? "(cevap yok — karta alt blok ekle)" : k.back);
+                          v.setViewVisibility(R.id.k_show, View.GONE);
+                          v.setViewVisibility(R.id.k_grades, View.VISIBLE);
+                          org.json.JSONObject sr = Cards.srOf(k);
+                          for (int g = 0; g < 4; g++) {
+                              v.setTextViewText(GB[g], GL[g] + "\n" + Cards.label(sr, g));
+                              v.setOnClickPendingIntent(GB[g], W.bc(c, CardWidget.class, GRADE, 70 + g, String.valueOf(g)));
+                          }
+                      } else {
+                          v.setViewVisibility(R.id.k_back, View.GONE);
+                          v.setViewVisibility(R.id.k_show, View.VISIBLE);
+                          v.setViewVisibility(R.id.k_grades, View.GONE);
+                      }
+                  }
+                  for (int id : ids) m.updateAppWidget(id, v);
+              }
+
+              @Override
+              public void onReceive(Context c, Intent in) {
+                  String a = in.getAction();
+                  if (SHOW.equals(a) || GRADE.equals(a) || SKIP.equals(a)) {
+                      final PendingResult pr = goAsync();
+                      final Context ac = c.getApplicationContext();
+                      final String x = in.getStringExtra("x");
+                      new Thread(() -> {
+                          try {
+                              SharedPreferences sp = ac.getSharedPreferences("n", Context.MODE_PRIVATE);
+                              if (SHOW.equals(a)) sp.edit().putBoolean("card_show", !sp.getBoolean("card_show", false)).apply();
+                              else {
+                                  List<Cards.Card> due = Cards.due(ac);
+                                  Cards.Card k = pick(ac, due);
+                                  if (k != null && GRADE.equals(a)) Cards.grade(ac, k, Integer.parseInt(x));
+                                  String next = "";
+                                  if (k != null) for (int i = 0; i < due.size(); i++) if (due.get(i) == k) { Cards.Card n = due.size() > 1 ? due.get((i + 1) % due.size()) : null; if (n != null && n != k) next = n.file.getName() + "|" + n.id; }
+                                  sp.edit().putString("card_key", next).putBoolean("card_show", false).apply();
+                              }
+                              AppWidgetManager m = AppWidgetManager.getInstance(ac);
+                              onUpdate(ac, m, m.getAppWidgetIds(new ComponentName(ac, CardWidget.class)));
+                          } finally { pr.finish(); }
+                      }).start();
+                      return;
+                  }
+                  super.onReceive(c, in);
+              }
+          }
+          EOF_NOTLARIM
+          cat > "app/src/main/java/com/emre/notlarim/Cards.java" <<'EOF_NOTLARIM'
+          package com.emre.notlarim;
+
+          import android.content.Context;
+
+          import org.json.JSONObject;
+
+          import java.io.File;
+          import java.util.ArrayList;
+          import java.util.List;
+          import java.util.regex.Matcher;
+          import java.util.regex.Pattern;
+
+          /** Defter kartları (#card): bekleyenleri bulur, widget'tan değerlendirir (aralıklı tekrar). */
+          class Cards {
+              static class Card { File file; String id, front, back, page; long due; boolean fresh; }
+
+              static String clean(String t) {
+                  return t.replaceAll("(?i)(^|\\s)#card(?=\\s|$)", " ").replaceAll("(^|\\s)#\\[\\[[^\\]]*\\]\\]", " ").replaceAll("(^|\\s)#[\\p{L}\\p{N}_\\-/]+", " ")
+                          .replaceAll("\\[\\[([^\\]]*)\\]\\]", "$1").replaceAll("\\s\\^[a-z0-9-]{4,}\\s*$", "").replaceAll("\\*\\*|__|==|~~", "").replaceAll("\\s+", " ").trim();
+              }
+
+              static JSONObject meta(String raw) {
+                  Matcher m = Pattern.compile("(?m)^defter:\\s*(\\{.*\\})\\s*$").matcher(raw);
+                  if (raw.startsWith("---") && m.find()) try { return new JSONObject(m.group(1)); } catch (Exception e) { }
+                  return new JSONObject();
+              }
+
+              static int depth(String l) { int d = 0; while (d < l.length() && l.charAt(d) == '\t') d++; return d; }
+
+              static List<Card> all(Context c) {
+                  List<Card> out = new ArrayList<>();
+                  File r = Store.root(c);
+                  for (String dn : new String[]{"Defter", "Defter/Günler"}) {
+                      File[] fs = new File(r, dn).listFiles();
+                      if (fs == null) continue;
+                      for (File f : fs) {
+                          if (!f.isFile() || !f.getName().endsWith(".md")) continue;
+                          String raw = Store.read(f);
+                          if (!raw.toLowerCase(Store.TR).contains("#card")) continue;
+                          JSONObject meta = meta(raw);
+                          String ft = Store.fmTitle(raw), page = ft != null && !ft.isEmpty() ? ft : f.getName().replaceAll("\\.md$", "");
+                          String[] L = Store.stripFm(raw).split("\n");
+                          for (int i = 0; i < L.length; i++) {
+                              String l = L[i];
+                              if (!l.trim().startsWith("- ") || !Pattern.compile("(?i)(^|\\s)#card(\\s|$)").matcher(l).find()) continue;
+                              Matcher im = Pattern.compile("\\^([a-z0-9]{4,})\\s*$").matcher(l);
+                              if (!im.find()) continue;
+                              Card k = new Card(); k.file = f; k.id = im.group(1); k.page = page;
+                              String t = l.trim().substring(2);
+                              int d = depth(l);
+                              StringBuilder back = new StringBuilder();
+                              for (int j = i + 1; j < L.length; j++) {
+                                  if (L[j].trim().isEmpty()) continue;
+                                  int dj = depth(L[j]);
+                                  if (dj <= d) break;
+                                  String x = L[j].trim().replaceFirst("^- ", "");
+                                  back.append(dj - d > 1 ? "   ◦ " : "• ").append(clean(x)).append('\n');
+                              }
+                              String front = clean(t);
+                              if (back.length() == 0 && front.contains(" :: ")) { int p = front.indexOf(" :: "); back.append(front.substring(p + 4)); front = front.substring(0, p); }
+                              k.front = front; k.back = back.toString().trim();
+                              JSONObject mm = meta.optJSONObject(k.id), sr = mm == null ? null : mm.optJSONObject("sr");
+                              k.fresh = sr == null; k.due = sr == null ? 0 : sr.optLong("d", 0);
+                              out.add(k);
+                          }
+                      }
+                  }
+                  return out;
+              }
+
+              static List<Card> due(Context c) {
+                  long now = System.currentTimeMillis();
+                  List<Card> o = new ArrayList<>();
+                  for (Card k : all(c)) if (k.due <= now) o.add(k);
+                  java.util.Collections.sort(o, (a, b) -> a.fresh != b.fresh ? (a.fresh ? 1 : -1) : Long.compare(a.due, b.due));
+                  return o;
+              }
+
+              static double[] sched(JSONObject sr, int g) {
+                  double i = sr == null ? 0 : sr.optDouble("i", 0), e = sr == null ? 2.5 : sr.optDouble("e", 2.5), r = sr == null ? 0 : sr.optDouble("r", 0);
+                  long now = System.currentTimeMillis();
+                  if (g == 0) return new double[]{0, Math.max(1.3, e - .2), 0, now + 600000};
+                  double ni = r == 0 ? new double[]{0, 1, 1, 3}[g] : r == 1 ? new double[]{0, 2, 3, 5}[g] : Math.round(i * new double[]{0, 1.2, e, e * 1.3}[g]);
+                  ni = Math.max(1, ni);
+                  double ne = Math.max(1.3, e + new double[]{0, -.15, 0, .15}[g]);
+                  return new double[]{ni, ne, r + 1, now + ni * 864e5};
+              }
+
+              static String label(JSONObject sr, int g) {
+                  if (g == 0) return "10 dk";
+                  int d = (int) sched(sr, g)[0];
+                  return d < 7 ? d + " gün" : d < 30 ? Math.round(d / 7.0) + " hf" : d < 365 ? Math.round(d / 30.0) + " ay" : Math.round(d / 365.0) + " yıl";
+              }
+
+              static JSONObject srOf(Card k) {
+                  JSONObject mm = meta(Store.read(k.file)).optJSONObject(k.id);
+                  return mm == null ? null : mm.optJSONObject("sr");
+              }
+
+              static boolean grade(Context c, Card k, int g) {
+                  try {
+                      String raw = Store.read(k.file);
+                      JSONObject meta = meta(raw), mm = meta.optJSONObject(k.id);
+                      if (mm == null) mm = new JSONObject();
+                      double[] s = sched(mm.optJSONObject("sr"), g);
+                      JSONObject sr = new JSONObject();
+                      sr.put("i", (long) s[0]); sr.put("e", Math.round(s[1] * 100) / 100.0); sr.put("r", (long) s[2]); sr.put("d", (long) s[3]);
+                      mm.put("sr", sr); meta.put(k.id, mm);
+                      String line = "defter: " + meta.toString();
+                      String out;
+                      if (raw.startsWith("---\n") && raw.indexOf("\n---", 4) > 0) {
+                          int e = raw.indexOf("\n---", 4);
+                          String fm = raw.substring(0, e), rest = raw.substring(e);
+                          Matcher m = Pattern.compile("(?m)^defter:.*$").matcher(fm);
+                          fm = m.find() ? fm.substring(0, m.start()) + line + fm.substring(m.end()) : fm + "\n" + line;
+                          out = fm + rest;
+                      } else out = "---\n" + line + "\n---\n" + raw;
+                      return Store.write(k.file, out);
+                  } catch (Exception e) { return false; }
+              }
+          }
+          EOF_NOTLARIM
+          cat > "app/src/main/java/com/emre/notlarim/CounterWidget.java" <<'EOF_NOTLARIM'
+          package com.emre.notlarim;
+
+          import android.appwidget.AppWidgetManager;
+          import android.appwidget.AppWidgetProvider;
+          import android.content.Context;
+          import android.content.Intent;
+          import android.net.Uri;
+          import android.widget.RemoteViews;
+
+          /** Ana ekranda sayaçlar: doğum günü, yıldönümü, geri sayım, gün sayacı. */
+          public class CounterWidget extends AppWidgetProvider {
+              @Override
+              public void onUpdate(Context c, AppWidgetManager m, int[] ids) {
+                  for (int id : ids) {
+                      RemoteViews v = new RemoteViews(c.getPackageName(), R.layout.widget_counters);
+                      v.setOnClickPendingIntent(R.id.c_head, W.app(c, "gorevler", 81));
+                      Intent si = new Intent(c, ListService.class).putExtra("kind", "counters").putExtra("wid", id);
+                      si.setData(Uri.parse("notlarim://counters/" + id));
+                      v.setRemoteAdapter(R.id.c_list, si);
+                      v.setEmptyView(R.id.c_list, R.id.c_empty);
+                      v.setPendingIntentTemplate(R.id.c_list, W.template(c, 5000 + id));
+                      m.updateAppWidget(id, v);
+                  }
+                  m.notifyAppWidgetViewDataChanged(ids, R.id.c_list);
+              }
+          }
+          EOF_NOTLARIM
           cat > "app/src/main/java/com/emre/notlarim/InputActivity.java" <<'EOF_NOTLARIM'
           package com.emre.notlarim;
 
@@ -217,7 +520,7 @@ jobs:
                   bar.setBackground(bg);
 
                   TextView lbl = new TextView(this);
-                  String label = mode.equals("gorev") ? "Yeni görev (bugün, yarın, 14:30 anlaşılır)" : mode.equals("gunluk") ? "Yeni günlük girişi" : mode.equals("defter") ? "Defter · bugünün sayfasına (her satır bir blok)" : mode.equals("ara") ? "Notlarda ara" : "Yeni not (Pano)";
+                  String label = mode.equals("gorev") ? "Yeni görev (bugün, yarın, 14:30 anlaşılır)" : mode.equals("gunluk") ? "Yeni günlük girişi" : mode.equals("defter") ? "Defter · bugünün sayfasına (her satır bir blok)" : mode.equals("ara") ? "Notlarda ara" : "Yeni not (Pano) · @başlık yazarsan o nota ekler";
                   lbl.setText(label); lbl.setTextColor(Color.parseColor("#BDB5D6")); lbl.setTextSize(13);
                   bar.addView(lbl);
 
@@ -255,7 +558,7 @@ jobs:
                       }
                       if (t.trim().isEmpty()) { finish(); return; }
                       boolean r = mode.equals("gorev") ? Store.addTask(this, t) : mode.equals("gunluk") ? Store.addJournal(this, t) : mode.equals("defter") ? Store.addDefter(this, t) : Store.addNote(this, t);
-                      Toast.makeText(this, r ? "Kaydedildi" : "Kaydedilemedi: önce uygulamayı açıp dosya izni ver", Toast.LENGTH_SHORT).show();
+                      Toast.makeText(this, r ? (Store.lastMsg != null && mode.equals("not") ? Store.lastMsg : "Kaydedildi") : "Kaydedilemedi: önce uygulamayı açıp dosya izni ver", Toast.LENGTH_SHORT).show();
                       Store.updateAll(this);
                       finish();
                   };
@@ -280,6 +583,7 @@ jobs:
           import android.text.style.BackgroundColorSpan;
           import android.text.style.ForegroundColorSpan;
           import android.text.style.StyleSpan;
+          import android.util.TypedValue;
           import android.widget.RemoteViews;
           import android.widget.RemoteViewsService;
 
@@ -294,7 +598,7 @@ jobs:
               }
 
               /** Liste satırı: başlık (h) ya da sonuç. */
-              static class Row { boolean head; String title, snip, path, tab; }
+              static class Row { boolean head; String title, snip, path, tab, file, tid, line, big; }
 
               static CharSequence hl(String s, String q) {
                   if (s == null) return "";
@@ -314,7 +618,7 @@ jobs:
 
               static class F implements RemoteViewsFactory {
                   final Context c; final String kind; final int wid;
-                  List<Row> rows = new ArrayList<>(); String q = "";
+                  List<Row> rows = new ArrayList<>(); String q = ""; float sc = 1f;
 
                   F(Context c, String kind, int wid) { this.c = c; this.kind = kind == null ? "search" : kind; this.wid = wid; }
 
@@ -322,23 +626,28 @@ jobs:
                   @Override public void onDestroy() {}
                   @Override public int getCount() { return rows.size(); }
                   @Override public RemoteViews getLoadingView() { return null; }
-                  @Override public int getViewTypeCount() { return 3; }
+                  @Override public int getViewTypeCount() { return 4; }
                   @Override public long getItemId(int p) { return p; }
                   @Override public boolean hasStableIds() { return false; }
 
                   @Override
                   public void onDataSetChanged() {
                       List<Row> out = new ArrayList<>();
+                      sc = Store.scale(c);
                       try {
-                          if (kind.equals("today")) {
+                          if (kind.equals("counters")) {
+                              for (Store.Counter k : Store.counters(c)) {
+                                  Row r = new Row(); r.title = (k.pin ? "📌 " : "") + k.title; r.big = k.big; r.snip = k.sub; r.tab = "gorevler"; out.add(r);
+                              }
+                          } else if (kind.equals("today")) {
                               String src = TodayWidget.src(c, wid), td = Store.today(), last = null;
                               for (Store.Task t : Store.tasks(c, src)) {
                                   String grp = t.date.equals("9999") ? "Tarihsiz" : t.over ? "Gecikmiş" : t.date.equals(td) ? "Bugün" : t.date.equals(Store.day(1)) ? "Yarın" : t.date;
                                   if (!src.isEmpty() && !grp.equals(last)) { Row h = new Row(); h.head = true; h.title = grp; out.add(h); last = grp; }
                                   Row r = new Row();
-                                  r.title = (t.over ? "⚠ " : "○ ") + (t.time != null ? t.time + "  " : "") + t.title
+                                  r.title = (t.over ? "⚠ " : "") + (t.time != null ? t.time + "  " : "") + t.title
                                           + (src.isEmpty() && t.file != null && !t.file.equals("Gelen Kutusu.md") ? "  · " + t.file.replaceAll("\\.md$", "") : "");
-                                  r.tab = "gorevler";
+                                  r.tab = "gorevler"; r.file = t.file; r.tid = t.id; r.line = t.raw;
                                   out.add(r);
                               }
                           } else {
@@ -371,15 +680,31 @@ jobs:
                       if (r.head) {
                           v = new RemoteViews(c.getPackageName(), R.layout.w_head);
                           v.setTextViewText(R.id.h_text, r.title);
+                          v.setTextViewTextSize(R.id.h_text, TypedValue.COMPLEX_UNIT_SP, 13 * sc);
                           v.setOnClickFillInIntent(R.id.h_text, fill);
                       } else if (kind.equals("today")) {
                           v = new RemoteViews(c.getPackageName(), R.layout.w_task);
-                          v.setTextViewText(R.id.k_text, r.title);
+                          v.setTextViewText(R.id.k_text, r.title.replaceFirst("^○ ", ""));
+                          v.setTextViewTextSize(R.id.k_text, TypedValue.COMPLEX_UNIT_SP, 14 * sc);
+                          v.setTextViewTextSize(R.id.k_chk, TypedValue.COMPLEX_UNIT_SP, 19 * sc);
                           v.setOnClickFillInIntent(R.id.k_text, fill);
+                          Intent tk = new Intent().putExtra("op", "tick").putExtra("file", r.file).putExtra("tid", r.tid).putExtra("line", r.line);
+                          v.setOnClickFillInIntent(R.id.k_chk, tk);
+                      } else if (kind.equals("counters")) {
+                          v = new RemoteViews(c.getPackageName(), R.layout.w_counter);
+                          v.setTextViewText(R.id.n_big, r.big);
+                          v.setTextViewText(R.id.n_title, r.title);
+                          v.setTextViewText(R.id.n_sub, r.snip);
+                          v.setTextViewTextSize(R.id.n_big, TypedValue.COMPLEX_UNIT_SP, 15 * sc);
+                          v.setTextViewTextSize(R.id.n_title, TypedValue.COMPLEX_UNIT_SP, 14 * sc);
+                          v.setTextViewTextSize(R.id.n_sub, TypedValue.COMPLEX_UNIT_SP, 12 * sc);
+                          v.setOnClickFillInIntent(R.id.n_root, fill);
                       } else {
                           v = new RemoteViews(c.getPackageName(), R.layout.w_item);
                           v.setTextViewText(R.id.i_title, hl(r.title, q));
                           v.setTextViewText(R.id.i_snip, hl(r.snip, q));
+                          v.setTextViewTextSize(R.id.i_title, TypedValue.COMPLEX_UNIT_SP, 14 * sc);
+                          v.setTextViewTextSize(R.id.i_snip, TypedValue.COMPLEX_UNIT_SP, 12.5f * sc);
                           if (r.path != null) fill.putExtra("path", r.path).putExtra("q", q);
                           v.setOnClickFillInIntent(R.id.i_root, fill);
                       }
@@ -475,6 +800,7 @@ jobs:
                   s.setDatabaseEnabled(true);
                   s.setAllowFileAccess(false);
                   s.setMediaPlaybackRequiresUserGesture(false);
+                  s.setTextZoom(getSharedPreferences("n", MODE_PRIVATE).getInt("zoom", 100));
                   web.setWebViewClient(new WebViewClient() {
                       @Override
                       public WebResourceResponse shouldInterceptRequest(WebView v, WebResourceRequest r) { return loader.shouldInterceptRequest(r.getUrl()); }
@@ -531,15 +857,24 @@ jobs:
               }
 
               @Override
-              protected void onPause() { super.onPause(); Store.updateAll(this); }
+              protected void onPause() { super.onPause(); Store.updateAll(this); Reminders.scheduleAsync(this); }
 
               @Override
-              protected void onResume() { super.onResume(); if (web != null) web.evaluateJavascript("window.dispatchEvent(new Event('androidresume'))", null); }
+              protected void onResume() { super.onResume(); Reminders.scheduleAsync(this); if (web != null) web.evaluateJavascript("window.dispatchEvent(new Event('androidresume'))", null); }
 
               @Override
               public void onBackPressed() { if (web != null && web.canGoBack()) web.goBack(); else super.onBackPressed(); }
 
               class Bridge {
+                  @JavascriptInterface public void setZoom(int z) {
+                      final int v = Math.max(50, Math.min(200, z));
+                      getSharedPreferences("n", MODE_PRIVATE).edit().putInt("zoom", v).apply();
+                      runOnUiThread(() -> web.getSettings().setTextZoom(v));
+                  }
+                  @JavascriptInterface public int getZoom() { return getSharedPreferences("n", MODE_PRIVATE).getInt("zoom", 100); }
+                  @JavascriptInterface public void setWidgetScale(String f) { getSharedPreferences("n", MODE_PRIVATE).edit().putString("wscale", f).apply(); Store.updateAll(MainActivity.this); }
+                  @JavascriptInterface public String getWidgetScale() { return getSharedPreferences("n", MODE_PRIVATE).getString("wscale", "1"); }
+                  @JavascriptInterface public void reschedule() { Reminders.scheduleAsync(MainActivity.this); Store.updateAll(MainActivity.this); }
                   @JavascriptInterface public String home() { return root().getAbsolutePath(); }
                   @JavascriptInterface public void setRoot(String p) { getSharedPreferences("n", MODE_PRIVATE).edit().putString("root", resolve(p).getAbsolutePath()).apply(); }
                   @JavascriptInterface public boolean hasAccess() {
@@ -790,6 +1125,132 @@ jobs:
               }
           }
           EOF_NOTLARIM
+          cat > "app/src/main/java/com/emre/notlarim/Reminders.java" <<'EOF_NOTLARIM'
+          package com.emre.notlarim;
+
+          import android.app.AlarmManager;
+          import android.app.Notification;
+          import android.app.NotificationChannel;
+          import android.app.NotificationManager;
+          import android.app.PendingIntent;
+          import android.content.BroadcastReceiver;
+          import android.content.Context;
+          import android.content.Intent;
+          import android.content.SharedPreferences;
+          import android.os.Build;
+
+          import java.io.File;
+          import java.text.SimpleDateFormat;
+          import java.util.ArrayList;
+          import java.util.Calendar;
+          import java.util.Date;
+          import java.util.List;
+          import java.util.Locale;
+          import java.util.regex.Matcher;
+          import java.util.regex.Pattern;
+
+          /** Görev (📅 + ⏰) ve sayaç hatırlatmalarını zamanında bildirir; telefon açılınca yeniden kurar. */
+          public class Reminders extends BroadcastReceiver {
+              static final String ACT = "com.emre.notlarim.HATIRLAT";
+
+              static class Item { long at; String title, body, tab; }
+
+              static long at(String date, int h, int m) {
+                  try {
+                      Date d = new SimpleDateFormat("yyyy-MM-dd", Locale.US).parse(date);
+                      Calendar c = Calendar.getInstance(); c.setTime(d); c.set(Calendar.HOUR_OF_DAY, h); c.set(Calendar.MINUTE, m); c.set(Calendar.SECOND, 0); c.set(Calendar.MILLISECOND, 0);
+                      return c.getTimeInMillis();
+                  } catch (Exception e) { return 0; }
+              }
+
+              static List<Item> items(Context c) {
+                  List<Item> out = new ArrayList<>();
+                  File dir = new File(Store.root(c), "Görevler");
+                  File[] fs = dir.listFiles();
+                  if (fs == null) return out;
+                  Pattern dp = Pattern.compile("📅\\s*(\\d{4}-\\d{2}-\\d{2})"), tp = Pattern.compile("⏰\\s*(\\d{1,2}):(\\d{2})");
+                  for (File f : fs) {
+                      if (!f.getName().endsWith(".md") || f.getName().equals("Sayaçlar.md")) continue;
+                      for (String l : Store.read(f).split("\n")) {
+                          if (!l.matches("^\\s*[-*] \\[ \\] .*")) continue;
+                          Matcher dm = dp.matcher(l), tm = tp.matcher(l);
+                          if (!dm.find() || !tm.find()) continue;
+                          Item it = new Item();
+                          it.at = at(dm.group(1), Integer.parseInt(tm.group(1)), Integer.parseInt(tm.group(2)));
+                          it.title = "⏰ " + tm.group(1) + ":" + tm.group(2) + " · Görev";
+                          it.body = Store.cleanTask(l);
+                          it.tab = "gorevler";
+                          out.add(it);
+                      }
+                  }
+                  for (Store.Counter k : Store.counters(c)) {
+                      if (k.next == null) continue;
+                      String what = k.kind.equals("countdown") ? k.title : k.title + " (" + k.what + ")";
+                      Item a = new Item(); a.at = at(k.next, 9, 0); a.title = "Bugün"; a.body = what; a.tab = "gorevler"; out.add(a);
+                      Item b = new Item(); b.at = a.at - 86400000L; b.title = "Yarın"; b.body = what; b.tab = "gorevler"; out.add(b);
+                  }
+                  return out;
+              }
+
+              static PendingIntent pi(Context c) {
+                  return PendingIntent.getBroadcast(c, 77, new Intent(c, Reminders.class).setAction(ACT), PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+              }
+
+              static void schedule(Context c) {
+                  try {
+                      long now = System.currentTimeMillis(), next = Long.MAX_VALUE;
+                      for (Item it : items(c)) if (it.at > now && it.at < next) next = it.at;
+                      AlarmManager am = (AlarmManager) c.getSystemService(Context.ALARM_SERVICE);
+                      PendingIntent p = pi(c);
+                      am.cancel(p);
+                      if (next == Long.MAX_VALUE) return;
+                      if (Build.VERSION.SDK_INT >= 31 && !am.canScheduleExactAlarms()) am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, next, p);
+                      else am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, next, p);
+                  } catch (Throwable e) { }
+              }
+
+              static void scheduleAsync(Context c) { final Context a = c.getApplicationContext(); new Thread(() -> schedule(a)).start(); }
+
+              static void channel(Context c) {
+                  if (Build.VERSION.SDK_INT >= 26) {
+                      NotificationManager nm = c.getSystemService(NotificationManager.class);
+                      if (nm.getNotificationChannel("hatirlatma") == null)
+                          nm.createNotificationChannel(new NotificationChannel("hatirlatma", "Hatırlatmalar", NotificationManager.IMPORTANCE_HIGH));
+                  }
+              }
+
+              static void show(Context c, Item it, int id) {
+                  channel(c);
+                  Notification.Builder nb = Build.VERSION.SDK_INT >= 26 ? new Notification.Builder(c, "hatirlatma") : new Notification.Builder(c);
+                  Intent i = new Intent(c, MainActivity.class).putExtra("tab", it.tab).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                  nb.setSmallIcon(android.R.drawable.ic_popup_reminder).setContentTitle(it.title).setContentText(it.body).setAutoCancel(true)
+                          .setContentIntent(PendingIntent.getActivity(c, 500 + id, i, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE));
+                  if (Build.VERSION.SDK_INT < 26) nb.setPriority(Notification.PRIORITY_HIGH).setDefaults(Notification.DEFAULT_ALL);
+                  ((NotificationManager) c.getSystemService(Context.NOTIFICATION_SERVICE)).notify(1000 + id, nb.build());
+              }
+
+              @Override
+              public void onReceive(Context c, Intent intent) {
+                  final PendingResult pr = goAsync();
+                  final Context a = c.getApplicationContext();
+                  final String action = intent.getAction();
+                  new Thread(() -> {
+                      try {
+                          if (ACT.equals(action)) {
+                              SharedPreferences sp = a.getSharedPreferences("n", Context.MODE_PRIVATE);
+                              long now = System.currentTimeMillis(), last = sp.getLong("rem_last", now - 15 * 60000L);
+                              if (now - last > 6 * 3600000L) last = now - 15 * 60000L;
+                              int n = 0;
+                              for (Item it : items(a)) if (it.at > last && it.at <= now + 30000) show(a, it, n++ + (int) (now / 1000 % 500));
+                              sp.edit().putLong("rem_last", now + 30000).apply();
+                              Store.updateAll(a);
+                          }
+                          schedule(a);
+                      } finally { pr.finish(); }
+                  }).start();
+              }
+          }
+          EOF_NOTLARIM
           cat > "app/src/main/java/com/emre/notlarim/SearchWidget.java" <<'EOF_NOTLARIM'
           package com.emre.notlarim;
 
@@ -916,9 +1377,167 @@ jobs:
               }
 
               /* ---------- hızlı ekleme ---------- */
+              static String lastMsg;
+
               static boolean addNote(Context c, String text) {
-                  String first = text.trim().split("\n")[0];
-                  return write(unique(new File(root(c), "Pano"), safe(first)), text.trim() + "\n");
+                  lastMsg = null;
+                  String t = text.trim();
+                  if (t.startsWith("@") && t.length() > 1) return addToTitled(c, t.substring(1));
+                  String first = t.split("\n")[0];
+                  return write(unique(new File(root(c), "Pano"), safe(first)), t + "\n");
+              }
+
+              /** "@kitap Yüzüklerin Efendisi" → "kitap" başlıklı Pano notuna ekler; yoksa o başlıkla yeni not açar. */
+              static boolean addToTitled(Context c, String s) {
+                  File dir = new File(root(c), "Pano");
+                  File[] fs = dir.listFiles();
+                  String ls = s.toLowerCase(TR);
+                  File best = null; String bestT = null;
+                  if (fs != null) for (File f : fs) {
+                      if (!f.isFile() || !f.getName().endsWith(".md")) continue;
+                      String ft = fmTitle(read(f));
+                      if (ft == null || ft.trim().isEmpty()) continue;
+                      String lt = ft.trim().toLowerCase(TR);
+                      if (ls.startsWith(lt) && (ls.length() == lt.length() || Character.isWhitespace(ls.charAt(lt.length()))) && (bestT == null || lt.length() > bestT.length())) { best = f; bestT = ft.trim(); }
+                  }
+                  if (best != null) {
+                      String rest = s.substring(Math.min(s.length(), bestT.length())).trim();
+                      String cur = read(best);
+                      String[] L = cur.replaceAll("\\s+$", "").split("\n", -1);
+                      int k = L.length;
+                      while (k > 0 && (L[k - 1].trim().isEmpty() || L[k - 1].trim().startsWith("![["))) k--;
+                      StringBuilder b = new StringBuilder();
+                      for (int i = 0; i < k; i++) b.append(L[i]).append('\n');
+                      if (!rest.isEmpty()) b.append(rest).append('\n');
+                      if (k < L.length) { b.append('\n'); for (int i = k; i < L.length; i++) if (!L[i].trim().isEmpty()) b.append(L[i]).append('\n'); }
+                      lastMsg = "“" + bestT + "” notuna eklendi";
+                      return write(best, b.toString());
+                  }
+                  String[] p = s.trim().split("\\s+", 2);
+                  String title = p[0], rest = p.length > 1 ? p[1] : "";
+                  lastMsg = "“" + title + "” notu oluşturuldu";
+                  return write(unique(dir, safe(title)), "---\ntitle: " + title + "\n---\n" + rest + "\n");
+              }
+
+              static float scale(Context c) {
+                  try { return Float.parseFloat(c.getSharedPreferences("n", Context.MODE_PRIVATE).getString("wscale", "1")); } catch (Exception e) { return 1f; }
+              }
+
+              /* ---------- tekrar ---------- */
+              static final String[] WD = {"pazar", "pazartesi", "salı", "çarşamba", "perşembe", "cuma", "cumartesi"};
+
+              static Calendar step(Calendar d, String rec) {
+                  Calendar x = (Calendar) d.clone();
+                  Matcher m = Pattern.compile("^her (\\d+) (gün|hafta|ay|yıl)$").matcher(rec);
+                  if (m.find()) {
+                      int n = Integer.parseInt(m.group(1));
+                      String u = m.group(2);
+                      if (u.equals("gün")) x.add(Calendar.DATE, n); else if (u.equals("hafta")) x.add(Calendar.DATE, 7 * n); else if (u.equals("ay")) x.add(Calendar.MONTH, n); else x.add(Calendar.YEAR, n);
+                      return x;
+                  }
+                  if (rec.equals("her hafta")) { x.add(Calendar.DATE, 7); return x; }
+                  if (rec.equals("her ay")) { x.add(Calendar.MONTH, 1); return x; }
+                  if (rec.equals("her yıl")) { x.add(Calendar.YEAR, 1); return x; }
+                  if (rec.equals("hafta içi")) { do x.add(Calendar.DATE, 1); while (x.get(Calendar.DAY_OF_WEEK) == Calendar.SUNDAY || x.get(Calendar.DAY_OF_WEEK) == Calendar.SATURDAY); return x; }
+                  String w = rec.replaceFirst("^her ", "");
+                  for (int i = 0; i < 7; i++) if (WD[i].equals(w)) { do x.add(Calendar.DATE, 1); while (x.get(Calendar.DAY_OF_WEEK) != i + 1); return x; }
+                  x.add(Calendar.DATE, 1);
+                  return x;
+              }
+
+              static String nextDue(String date, String rec) {
+                  try {
+                      SimpleDateFormat f = new SimpleDateFormat("yyyy-MM-dd", Locale.US);
+                      Calendar d = Calendar.getInstance(); d.setTime(f.parse(date));
+                      String td = today();
+                      do d = step(d, rec); while (f.format(d.getTime()).compareTo(td) < 0);
+                      return f.format(d.getTime());
+                  } catch (Exception e) { return null; }
+              }
+
+              /** Widget'tan görev tikleme. Tekrarlıysa bir sonraki tarihe atar. */
+              static String tick(Context c, String file, String id, String line) {
+                  if (file == null) return null;
+                  File f = new File(new File(root(c), "Görevler"), file);
+                  String cur = read(f);
+                  if (cur.isEmpty()) return "Görev bulunamadı";
+                  String[] L = cur.split("\n", -1);
+                  int k = -1;
+                  for (int i = 0; i < L.length; i++) {
+                      if (id != null && L[i].matches(".*\\^" + Pattern.quote(id) + "\\s*$")) { k = i; break; }
+                      if (k < 0 && line != null && L[i].equals(line)) k = i;
+                  }
+                  if (k < 0 || !L[k].matches("^\\s*[-*] \\[ \\] .*")) return "Görev bulunamadı (değişmiş olabilir)";
+                  String l = L[k], msg;
+                  Matcher rm = Pattern.compile("🔁\\s*(.+?)(?=\\s*(?:📅|⏰|✅|➕|🔺|⏫|🔼|🔽|\\s#|\\s\\^|$))").matcher(l), dm = Pattern.compile("📅\\s*(\\d{4}-\\d{2}-\\d{2})").matcher(l);
+                  if (rm.find() && dm.find()) {
+                      String rec = rm.group(1).trim().toLowerCase(TR);
+                      if (rec.equals("every day")) rec = "her gün"; else if (rec.equals("every week")) rec = "her hafta"; else if (rec.equals("every month")) rec = "her ay"; else if (rec.equals("every year")) rec = "her yıl"; else if (rec.equals("every weekday")) rec = "hafta içi";
+                      String nx = nextDue(dm.group(1), rec);
+                      if (nx == null) return null;
+                      L[k] = l.substring(0, dm.start(1)) + nx + l.substring(dm.end(1));
+                      msg = "Sonraki: " + nx;
+                  } else {
+                      l = l.replaceFirst("\\[ \\]", "[x]");
+                      Matcher im = Pattern.compile("(\\s\\^[\\w-]+)\\s*$").matcher(l);
+                      L[k] = im.find() ? l.substring(0, im.start()) + " ✅ " + today() + im.group(1) : l.replaceAll("\\s+$", "") + " ✅ " + today();
+                      msg = "Tamamlandı ✓";
+                  }
+                  return write(f, String.join("\n", L)) ? msg : "Kaydedilemedi";
+              }
+
+              /* ---------- sayaçlar ---------- */
+              static class Counter { String kind, title, date, next, what, big, sub; int ord; boolean pin; }
+
+              static List<Counter> counters(Context c) {
+                  List<Counter> out = new ArrayList<>();
+                  File f = new File(new File(root(c), "Görevler"), "Sayaçlar.md");
+                  SimpleDateFormat fm = new SimpleDateFormat("yyyy-MM-dd", Locale.US);
+                  Calendar t = Calendar.getInstance(); t.set(Calendar.HOUR_OF_DAY, 0); t.set(Calendar.MINUTE, 0); t.set(Calendar.SECOND, 0); t.set(Calendar.MILLISECOND, 0);
+                  Pattern p = Pattern.compile("^\\s*- \\[sayaç:([^\\]]+)\\] (.*)$");
+                  for (String l : read(f).split("\n")) {
+                      Matcher m = p.matcher(l);
+                      if (!m.find()) continue;
+                      String k = m.group(1).trim().toLowerCase(TR), rest = m.group(2);
+                      Counter x = new Counter();
+                      x.kind = k.equals("yıldönümü") ? "yearly" : k.equals("doğum günü") ? "birthday" : k.equals("gün sayacı") ? "since" : "countdown";
+                      Matcher dm = Pattern.compile("📅\\s*(\\d{4}-\\d{2}-\\d{2})").matcher(rest);
+                      if (!dm.find()) continue;
+                      x.date = dm.group(1);
+                      x.pin = rest.contains("📌");
+                      x.title = rest.replaceAll("(📅|🎨)\\s*\\S+", "").replace("📌", "").replaceAll("\\s\\^[\\w-]+\\s*$", "").replaceAll("\\s+", " ").trim();
+                      try {
+                          Calendar d0 = Calendar.getInstance(); d0.setTime(fm.parse(x.date));
+                          long diff = Math.round((d0.getTimeInMillis() - t.getTimeInMillis()) / 864e5);
+                          if (x.kind.equals("countdown")) {
+                              x.big = diff == 0 ? "Bugün" : Math.abs(diff) + " gün " + (diff > 0 ? "kaldı" : "geçti");
+                              x.ord = diff >= 0 ? (int) diff : (int) (1e6 - diff);
+                              x.next = diff >= 0 ? x.date : null; x.what = "";
+                              x.sub = "⏳ " + x.date;
+                          } else if (x.kind.equals("since")) {
+                              x.big = Math.max(0, -diff) + " gün"; x.ord = 2000000; x.sub = "⌛ " + x.date + " tarihinden beri"; x.next = null;
+                          } else {
+                              int y = t.get(Calendar.YEAR);
+                              Calendar nx = ann(d0, y);
+                              if (nx.before(t)) nx = ann(d0, ++y);
+                              long n = Math.round((nx.getTimeInMillis() - t.getTimeInMillis()) / 864e5);
+                              int age = y - d0.get(Calendar.YEAR);
+                              x.what = age <= 0 ? "ilk kez" : x.kind.equals("birthday") ? (n == 0 ? age + " yaşına girdi" : age + " yaşına giriyor") : age + ". yıl dönümü";
+                              x.big = n == 0 ? "Bugün" : n + " gün kaldı"; x.ord = (int) n; x.next = fm.format(nx.getTime());
+                              x.sub = (x.kind.equals("birthday") ? "🎂 " : "💍 ") + x.what + " · " + x.next;
+                          }
+                      } catch (Exception e) { continue; }
+                      out.add(x);
+                  }
+                  Collections.sort(out, (a, b) -> a.pin != b.pin ? (a.pin ? -1 : 1) : Integer.compare(a.ord, b.ord));
+                  return out;
+              }
+
+              static Calendar ann(Calendar d0, int y) {
+                  Calendar c = Calendar.getInstance(); c.clear();
+                  c.set(y, d0.get(Calendar.MONTH), 1);
+                  c.set(Calendar.DATE, Math.min(d0.get(Calendar.DATE), c.getActualMaximum(Calendar.DATE)));
+                  return c;
               }
 
               static boolean addJournal(Context c, String text) {
@@ -967,7 +1586,7 @@ jobs:
               }
 
               /* ---------- bugün ---------- */
-              static class Task { String date, time, title, file; boolean over; }
+              static class Task { String date, time, title, file, id, raw; boolean over; }
 
               static List<Task> todayTasks(Context c) { return tasks(c, ""); }
 
@@ -994,7 +1613,8 @@ jobs:
                           if (src.isEmpty() && (d == null || d.compareTo(td) > 0)) continue;
                           Task k = new Task(); k.date = d == null ? "9999" : d; k.over = d != null && d.compareTo(td) < 0; k.file = f.getName();
                           Matcher tm = tp.matcher(l); k.time = tm.find() ? tm.group(1) : null;
-                          k.title = cleanTask(l);
+                          k.title = cleanTask(l); k.raw = l;
+                          Matcher im = Pattern.compile("\\^([\\w-]+)\\s*$").matcher(l); k.id = im.find() ? im.group(1) : null;
                           out.add(k);
                       }
                   }
@@ -1071,12 +1691,12 @@ jobs:
 
               static void updateAll(Context c) {
                   AppWidgetManager m = AppWidgetManager.getInstance(c);
-                  for (Class<?> k : new Class<?>[]{TodayWidget.class, SearchWidget.class}) {
+                  for (Class<?> k : new Class<?>[]{TodayWidget.class, SearchWidget.class, CardWidget.class, CounterWidget.class}) {
                       int[] ids = m.getAppWidgetIds(new ComponentName(c, k));
                       if (ids.length == 0) continue;
                       Intent i = new Intent(c, k).setAction(AppWidgetManager.ACTION_APPWIDGET_UPDATE).putExtra(AppWidgetManager.EXTRA_APPWIDGET_IDS, ids);
                       c.sendBroadcast(i);
-                      m.notifyAppWidgetViewDataChanged(ids, k == TodayWidget.class ? R.id.t_list : R.id.s_list);
+                      if (k == TodayWidget.class) m.notifyAppWidgetViewDataChanged(ids, R.id.t_list); else if (k == SearchWidget.class) m.notifyAppWidgetViewDataChanged(ids, R.id.s_list); else if (k == CounterWidget.class) m.notifyAppWidgetViewDataChanged(ids, R.id.c_list);
                   }
               }
           }
@@ -1140,8 +1760,12 @@ jobs:
               }
               /** Liste öğeleri için şablon: fill-in intent path/tab verir. */
               static PendingIntent template(Context c, int code) {
-                  Intent i = new Intent(c, NoteActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK);
+                  Intent i = new Intent(c, ActActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK | Intent.FLAG_ACTIVITY_NO_ANIMATION);
                   return PendingIntent.getActivity(c, code, i, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_MUTABLE);
+              }
+              static PendingIntent bc(Context c, Class<?> k, String action, int code, String extra) {
+                  Intent i = new Intent(c, k).setAction(action).putExtra("x", extra);
+                  return PendingIntent.getBroadcast(c, code, i, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
               }
           }
           EOF_NOTLARIM
@@ -1174,6 +1798,20 @@ jobs:
           </shape>
           EOF_NOTLARIM
           mkdir -p "app/src/main/res/layout"
+          cat > "app/src/main/res/layout/w_counter.xml" <<'EOF_NOTLARIM'
+          <?xml version="1.0" encoding="utf-8"?>
+          <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android" android:id="@+id/n_root" android:layout_width="match_parent" android:layout_height="wrap_content"
+              android:orientation="vertical" android:layout_marginTop="5dp" android:padding="9dp" android:background="@drawable/w_row">
+            <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal" android:gravity="center_vertical">
+              <TextView android:id="@+id/n_title" android:layout_width="0dp" android:layout_weight="1" android:layout_height="wrap_content" android:textColor="#FFFFFF"
+                  android:textSize="14sp" android:textStyle="bold" android:maxLines="1" android:ellipsize="end"/>
+              <TextView android:id="@+id/n_big" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginStart="8dp"
+                  android:textColor="#FDE047" android:textSize="15sp" android:textStyle="bold"/>
+            </LinearLayout>
+            <TextView android:id="@+id/n_sub" android:layout_width="match_parent" android:layout_height="wrap_content" android:textColor="#CFC8E3" android:textSize="12sp"
+                android:maxLines="1" android:ellipsize="end" android:layout_marginTop="2dp"/>
+          </LinearLayout>
+          EOF_NOTLARIM
           cat > "app/src/main/res/layout/w_head.xml" <<'EOF_NOTLARIM'
           <?xml version="1.0" encoding="utf-8"?>
           <TextView xmlns:android="http://schemas.android.com/apk/res/android" android:id="@+id/h_text" android:layout_width="match_parent" android:layout_height="wrap_content"
@@ -1191,8 +1829,56 @@ jobs:
           EOF_NOTLARIM
           cat > "app/src/main/res/layout/w_task.xml" <<'EOF_NOTLARIM'
           <?xml version="1.0" encoding="utf-8"?>
-          <TextView xmlns:android="http://schemas.android.com/apk/res/android" android:id="@+id/k_text" android:layout_width="match_parent" android:layout_height="wrap_content"
-              android:paddingTop="5dp" android:paddingBottom="5dp" android:textColor="#E9E4F5" android:textSize="14sp" android:maxLines="2" android:ellipsize="end"/>
+          <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android" android:layout_width="match_parent" android:layout_height="wrap_content"
+              android:orientation="horizontal" android:gravity="center_vertical">
+            <TextView android:id="@+id/k_chk" android:layout_width="40dp" android:layout_height="40dp" android:gravity="center" android:text="○"
+                android:textColor="#B69CFF" android:textSize="19sp"/>
+            <TextView android:id="@+id/k_text" android:layout_width="0dp" android:layout_weight="1" android:layout_height="wrap_content"
+                android:paddingTop="7dp" android:paddingBottom="7dp" android:textColor="#E9E4F5" android:textSize="14sp" android:maxLines="2" android:ellipsize="end"/>
+          </LinearLayout>
+          EOF_NOTLARIM
+          cat > "app/src/main/res/layout/widget_cards.xml" <<'EOF_NOTLARIM'
+          <?xml version="1.0" encoding="utf-8"?>
+          <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android" android:layout_width="match_parent" android:layout_height="match_parent"
+              android:orientation="vertical" android:padding="12dp" android:background="@drawable/w_bg">
+            <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal" android:gravity="center_vertical">
+              <TextView android:id="@+id/k_head" android:layout_width="0dp" android:layout_weight="1" android:layout_height="wrap_content" android:text="Kartlar"
+                  android:textColor="#FFFFFF" android:textSize="16sp" android:textStyle="bold"/>
+              <TextView android:id="@+id/k_skip" android:layout_width="wrap_content" android:layout_height="wrap_content" android:paddingStart="10dp" android:paddingEnd="10dp"
+                  android:paddingTop="4dp" android:paddingBottom="4dp" android:text="Atla ⏭" android:textColor="#BDB5D6" android:textSize="13sp"/>
+              <TextView android:id="@+id/k_open" android:layout_width="wrap_content" android:layout_height="wrap_content" android:paddingStart="10dp" android:paddingEnd="6dp"
+                  android:paddingTop="4dp" android:paddingBottom="4dp" android:text="↗" android:textColor="#BDB5D6" android:textSize="17sp"/>
+            </LinearLayout>
+            <TextView android:id="@+id/k_page" android:layout_width="match_parent" android:layout_height="wrap_content" android:textColor="#9A93B0" android:textSize="12sp"
+                android:maxLines="1" android:ellipsize="end"/>
+            <LinearLayout android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1" android:orientation="vertical" android:gravity="center">
+              <TextView android:id="@+id/k_front" android:layout_width="match_parent" android:layout_height="wrap_content" android:gravity="center" android:textColor="#FFFFFF"
+                  android:textSize="17sp" android:textStyle="bold" android:maxLines="4" android:ellipsize="end" android:padding="6dp"/>
+              <TextView android:id="@+id/k_back" android:layout_width="match_parent" android:layout_height="wrap_content" android:gravity="center" android:textColor="#E9E4F5"
+                  android:textSize="15sp" android:maxLines="6" android:ellipsize="end" android:padding="6dp" android:background="@drawable/w_row" android:visibility="gone"/>
+            </LinearLayout>
+            <TextView android:id="@+id/k_show" android:layout_width="match_parent" android:layout_height="42dp" android:background="@drawable/w_btn" android:gravity="center"
+                android:text="Cevabı göster" android:textColor="#FFFFFF" android:textSize="15sp" android:textStyle="bold"/>
+            <LinearLayout android:id="@+id/k_grades" android:layout_width="match_parent" android:layout_height="50dp" android:orientation="horizontal" android:visibility="gone">
+              <TextView android:id="@+id/k_g0" style="@style/QBtn" android:background="@drawable/w_row" android:textSize="12sp"/>
+              <TextView android:id="@+id/k_g1" style="@style/QBtn" android:background="@drawable/w_row" android:textSize="12sp"/>
+              <TextView android:id="@+id/k_g2" style="@style/QBtn" android:textSize="12sp"/>
+              <TextView android:id="@+id/k_g3" style="@style/QBtn" android:background="@drawable/w_row" android:textSize="12sp"/>
+            </LinearLayout>
+          </LinearLayout>
+          EOF_NOTLARIM
+          cat > "app/src/main/res/layout/widget_counters.xml" <<'EOF_NOTLARIM'
+          <?xml version="1.0" encoding="utf-8"?>
+          <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android" android:layout_width="match_parent" android:layout_height="match_parent"
+              android:orientation="vertical" android:padding="12dp" android:background="@drawable/w_bg">
+            <TextView android:id="@+id/c_head" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="Sayaçlar"
+                android:textColor="#FFFFFF" android:textSize="18sp" android:textStyle="bold" android:paddingTop="2dp" android:paddingBottom="2dp"/>
+            <FrameLayout android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1" android:layout_marginTop="2dp">
+              <ListView android:id="@+id/c_list" android:layout_width="match_parent" android:layout_height="match_parent" android:divider="@null" android:dividerHeight="0dp"/>
+              <TextView android:id="@+id/c_empty" android:layout_width="match_parent" android:layout_height="match_parent" android:gravity="center"
+                  android:textColor="#9A93B0" android:textSize="14sp" android:text="Sayaç yok. Görevler › Sayaçlar'dan ekle."/>
+            </FrameLayout>
+          </LinearLayout>
           EOF_NOTLARIM
           cat > "app/src/main/res/layout/widget_quick.xml" <<'EOF_NOTLARIM'
           <?xml version="1.0" encoding="utf-8"?>
@@ -1253,9 +1939,11 @@ jobs:
           EOF_NOTLARIM
           cat > "app/src/main/res/values/strings.xml" <<'EOF_NOTLARIM'
           <resources>
-            <string name="w_quick">Hızlı ekle: not, görev, günlük</string>
-            <string name="w_today">Bugünün görevleri</string>
-            <string name="w_search">Notlarda ara</string>
+            <string name="w_quick">Hızlı ekle: not, görev, günlük, defter, fotoğraf</string>
+            <string name="w_today">Görevler: bugün ya da seçtiğin proje, tikleyebilirsin</string>
+            <string name="w_search">Tüm uygulamalarda ara</string>
+            <string name="w_cards">Defter kartlarını çalış</string>
+            <string name="w_counters">Doğum günü, yıldönümü ve geri sayım sayaçları</string>
           </resources>
           EOF_NOTLARIM
           cat > "app/src/main/res/values/styles.xml" <<'EOF_NOTLARIM'
@@ -1294,6 +1982,16 @@ jobs:
           </resources>
           EOF_NOTLARIM
           mkdir -p "app/src/main/res/xml"
+          cat > "app/src/main/res/xml/widget_cards_info.xml" <<'EOF_NOTLARIM'
+          <appwidget-provider xmlns:android="http://schemas.android.com/apk/res/android" android:minWidth="250dp" android:minHeight="180dp"
+              android:targetCellWidth="4" android:targetCellHeight="3" android:resizeMode="horizontal|vertical" android:widgetCategory="home_screen"
+              android:initialLayout="@layout/widget_cards" android:updatePeriodMillis="3600000" android:description="@string/w_cards"/>
+          EOF_NOTLARIM
+          cat > "app/src/main/res/xml/widget_counters_info.xml" <<'EOF_NOTLARIM'
+          <appwidget-provider xmlns:android="http://schemas.android.com/apk/res/android" android:minWidth="250dp" android:minHeight="110dp"
+              android:targetCellWidth="4" android:targetCellHeight="2" android:resizeMode="horizontal|vertical" android:widgetCategory="home_screen"
+              android:initialLayout="@layout/widget_counters" android:updatePeriodMillis="3600000" android:description="@string/w_counters"/>
+          EOF_NOTLARIM
           cat > "app/src/main/res/xml/widget_quick_info.xml" <<'EOF_NOTLARIM'
           <appwidget-provider xmlns:android="http://schemas.android.com/apk/res/android" android:minWidth="250dp" android:minHeight="50dp"
               android:targetCellWidth="4" android:targetCellHeight="1" android:resizeMode="horizontal|vertical" android:widgetCategory="home_screen"
