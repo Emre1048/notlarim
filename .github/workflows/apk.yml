@@ -1,6 +1,9 @@
 name: APK
 on:
   push:
+    paths:
+      - 'index.html'
+      - '.github/workflows/apk.yml'
   workflow_dispatch:
 permissions:
   contents: write
@@ -894,6 +897,12 @@ jobs:
           public class MainActivity extends Activity {
               private WebView web;
               private ValueCallback<Uri[]> fileCb;
+              private String pendingOpen;
+
+              private void openPath(String p) {
+                  if (p == null || web == null) return;
+                  web.evaluateJavascript("window.__openPath&&window.__openPath(" + JSONObject.quote(p) + ")", null);
+              }
               private static final String HOST = "appassets.androidplatform.net";
 
               static File root() { return Environment.getExternalStorageDirectory(); }
@@ -941,6 +950,8 @@ jobs:
                       @Override
                       public WebResourceResponse shouldInterceptRequest(WebView v, WebResourceRequest r) { return loader.shouldInterceptRequest(r.getUrl()); }
                       @Override
+                      public void onPageFinished(WebView v, String url) { if (pendingOpen != null) { openPath(pendingOpen); pendingOpen = null; } }
+                      @Override
                       public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest r) {
                           Uri u = r.getUrl();
                           if (HOST.equals(u.getHost())) return false;
@@ -964,6 +975,7 @@ jobs:
                   web.addJavascriptInterface(new Bridge(), "AndroidFS");
                   setContentView(web);
                   String tab = getIntent().getStringExtra("tab");
+                  pendingOpen = getIntent().getStringExtra("open");
                   web.loadUrl("https://" + HOST + "/assets/index.html" + (tab != null ? "#" + tab : ""));
               }
 
@@ -989,7 +1001,9 @@ jobs:
                   super.onNewIntent(i);
                   setIntent(i);
                   String tab = i.getStringExtra("tab");
-                  if (tab != null && web != null && tab.matches("[a-z]+")) web.evaluateJavascript("location.hash='" + tab + "'", null);
+                  String op = i.getStringExtra("open");
+                  if (op != null) openPath(op);
+                  else if (tab != null && web != null && tab.matches("[a-z]+")) web.evaluateJavascript("location.hash='" + tab + "'", null);
               }
 
               @Override
@@ -1159,7 +1173,7 @@ jobs:
                   TextView close = btn("Kapat", "#332E40", dp), open = btn("Uygulamada aç", "#7B5CF0", dp);
                   close.setOnClickListener(v -> finish());
                   open.setOnClickListener(v -> {
-                      startActivity(new Intent(this, MainActivity.class).putExtra("tab", tab).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+                      startActivity(new Intent(this, MainActivity.class).putExtra("tab", tab).putExtra("open", path).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
                       finish();
                   });
                   row.addView(close); row.addView(open);
