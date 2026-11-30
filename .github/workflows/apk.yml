@@ -18,33 +18,34 @@ jobs:
           gradle-version: '8.9'
       - name: Projeyi hazirla
         run: |
-          cat > settings.gradle <<'EOF_NOTLARIM'
+          cat > "settings.gradle" <<'EOF_NOTLARIM'
           pluginManagement { repositories { google(); mavenCentral(); gradlePluginPortal() } }
           dependencyResolutionManagement { repositories { google(); mavenCentral() } }
           rootProject.name = "Notlarim"
           include ':app'
           EOF_NOTLARIM
-          cat > build.gradle <<'EOF_NOTLARIM'
+          cat > "build.gradle" <<'EOF_NOTLARIM'
           plugins { id 'com.android.application' version '8.5.2' apply false }
           EOF_NOTLARIM
-          cat > gradle.properties <<'EOF_NOTLARIM'
+          cat > "gradle.properties" <<'EOF_NOTLARIM'
           android.useAndroidX=true
           org.gradle.jvmargs=-Xmx2g
           EOF_NOTLARIM
-          mkdir -p app
-          cat > app/build.gradle <<'EOF_NOTLARIM'
+          mkdir -p "app"
+          cat > "app/build.gradle" <<'EOF_NOTLARIM'
           plugins { id 'com.android.application' }
           android {
             namespace 'com.emre.notlarim'
             compileSdk 34
-            defaultConfig { applicationId 'com.emre.notlarim'; minSdk 26; targetSdk 34; versionCode 1; versionName '1.0' }
-            buildTypes { release { minifyEnabled false } }
+            defaultConfig { applicationId 'com.emre.notlarim'; minSdk 26; targetSdk 34; versionCode((System.getenv('GITHUB_RUN_NUMBER') ?: '1') as Integer); versionName '1.' + (System.getenv('GITHUB_RUN_NUMBER') ?: '0') }
+            signingConfigs { sabit { storeFile file('notlarim.jks'); storePassword 'notlarim123'; keyAlias 'notlarim'; keyPassword 'notlarim123' } }
+            buildTypes { debug { signingConfig signingConfigs.sabit }; release { minifyEnabled false; signingConfig signingConfigs.sabit } }
             compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
           }
-          dependencies { implementation 'androidx.webkit:webkit:1.11.0' }
+          dependencies { implementation 'androidx.webkit:webkit:1.11.0'; implementation 'com.google.mlkit:text-recognition:16.0.1' }
           EOF_NOTLARIM
-          mkdir -p app/src/main
-          cat > app/src/main/AndroidManifest.xml <<'EOF_NOTLARIM'
+          mkdir -p "app/src/main"
+          cat > "app/src/main/AndroidManifest.xml" <<'EOF_NOTLARIM'
           <?xml version="1.0" encoding="utf-8"?>
           <manifest xmlns:android="http://schemas.android.com/apk/res/android">
             <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE" />
@@ -57,11 +58,116 @@ jobs:
                   android:configChanges="orientation|screenSize|keyboardHidden|uiMode" android:windowSoftInputMode="adjustResize">
                 <intent-filter><action android:name="android.intent.action.MAIN" /><category android:name="android.intent.category.LAUNCHER" /></intent-filter>
               </activity>
+              <activity android:name=".InputActivity" android:exported="false" android:theme="@style/Alt" android:excludeFromRecents="true" android:taskAffinity=".giris"
+                  android:windowSoftInputMode="stateAlwaysVisible|adjustResize" />
+              <activity android:name=".NoteActivity" android:exported="false" android:theme="@style/Alt" android:excludeFromRecents="true" android:taskAffinity=".not" />
+              <receiver android:name=".QuickWidget" android:exported="false" android:label="Notlarım: Hızlı ekle">
+                <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
+                <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_quick_info" />
+              </receiver>
+              <receiver android:name=".TodayWidget" android:exported="false" android:label="Notlarım: Bugün">
+                <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
+                <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_today_info" />
+              </receiver>
+              <receiver android:name=".SearchWidget" android:exported="false" android:label="Notlarım: Ara">
+                <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
+                <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_search_info" />
+              </receiver>
             </application>
           </manifest>
           EOF_NOTLARIM
-          mkdir -p app/src/main/java/com/emre/notlarim
-          cat > app/src/main/java/com/emre/notlarim/MainActivity.java <<'EOF_NOTLARIM'
+          mkdir -p "app/src/main/java/com/emre/notlarim"
+          cat > "app/src/main/java/com/emre/notlarim/InputActivity.java" <<'EOF_NOTLARIM'
+          package com.emre.notlarim;
+
+          import android.app.Activity;
+          import android.graphics.Color;
+          import android.graphics.drawable.GradientDrawable;
+          import android.os.Bundle;
+          import android.text.InputType;
+          import android.view.Gravity;
+          import android.view.View;
+          import android.view.WindowManager;
+          import android.view.inputmethod.EditorInfo;
+          import android.widget.EditText;
+          import android.widget.FrameLayout;
+          import android.widget.LinearLayout;
+          import android.widget.TextView;
+          import android.widget.Toast;
+
+          /** Widget'tan açılan alttaki küçük yazma satırı. */
+          public class InputActivity extends Activity {
+              @Override
+              protected void onCreate(Bundle b) {
+                  super.onCreate(b);
+                  final String mode = getIntent().getStringExtra("mode") == null ? "not" : getIntent().getStringExtra("mode");
+                  getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE | WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
+                  float dp = getResources().getDisplayMetrics().density;
+
+                  FrameLayout root = new FrameLayout(this);
+                  root.setOnClickListener(v -> finish());
+                  LinearLayout bar = new LinearLayout(this);
+                  bar.setOrientation(LinearLayout.VERTICAL);
+                  bar.setClickable(true);
+                  int p = (int) (14 * dp);
+                  bar.setPadding(p, p, p, p);
+                  GradientDrawable bg = new GradientDrawable(); bg.setColor(Color.parseColor("#1C1A24")); bg.setCornerRadii(new float[]{22 * dp, 22 * dp, 22 * dp, 22 * dp, 0, 0, 0, 0});
+                  bar.setBackground(bg);
+
+                  TextView lbl = new TextView(this);
+                  String label = mode.equals("gorev") ? "Yeni görev (bugün, yarın, 14:30 anlaşılır)" : mode.equals("gunluk") ? "Yeni günlük girişi" : mode.equals("ara") ? "Notlarda ara" : "Yeni not (Pano)";
+                  lbl.setText(label); lbl.setTextColor(Color.parseColor("#BDB5D6")); lbl.setTextSize(13);
+                  bar.addView(lbl);
+
+                  LinearLayout row = new LinearLayout(this);
+                  row.setOrientation(LinearLayout.HORIZONTAL);
+                  row.setGravity(Gravity.CENTER_VERTICAL);
+                  final EditText ed = new EditText(this);
+                  ed.setTextColor(Color.WHITE); ed.setHintTextColor(Color.parseColor("#8E87A6")); ed.setTextSize(17);
+                  ed.setHint(mode.equals("ara") ? "Ne arıyorsun?" : "Yaz…");
+                  boolean multi = mode.equals("not") || mode.equals("gunluk");
+                  ed.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES | (multi ? InputType.TYPE_TEXT_FLAG_MULTI_LINE : 0));
+                  if (multi) ed.setMaxLines(6);
+                  ed.setImeOptions(mode.equals("ara") ? EditorInfo.IME_ACTION_SEARCH : EditorInfo.IME_ACTION_DONE);
+                  if (mode.equals("ara")) ed.setText(getSharedPreferences("n", MODE_PRIVATE).getString("q", ""));
+                  ed.setSelectAllOnFocus(mode.equals("ara"));
+                  row.addView(ed, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1));
+                  TextView ok = new TextView(this);
+                  ok.setText(mode.equals("ara") ? "Ara" : "Kaydet");
+                  ok.setTextColor(Color.WHITE); ok.setTextSize(15); ok.setPadding((int) (16 * dp), (int) (10 * dp), (int) (16 * dp), (int) (10 * dp));
+                  GradientDrawable bb = new GradientDrawable(); bb.setColor(Color.parseColor("#7B5CF0")); bb.setCornerRadius(16 * dp); ok.setBackground(bb);
+                  row.addView(ok);
+                  bar.addView(row);
+
+                  FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM);
+                  root.addView(bar, lp);
+                  setContentView(root);
+
+                  View.OnClickListener go = v -> {
+                      String t = ed.getText().toString();
+                      if (mode.equals("ara")) {
+                          getSharedPreferences("n", MODE_PRIVATE).edit().putString("q", t.trim()).apply();
+                          Store.updateAll(this);
+                          finish();
+                          return;
+                      }
+                      if (t.trim().isEmpty()) { finish(); return; }
+                      boolean r = mode.equals("gorev") ? Store.addTask(this, t) : mode.equals("gunluk") ? Store.addJournal(this, t) : Store.addNote(this, t);
+                      Toast.makeText(this, r ? "Kaydedildi" : "Kaydedilemedi: önce uygulamayı açıp dosya izni ver", Toast.LENGTH_SHORT).show();
+                      Store.updateAll(this);
+                      finish();
+                  };
+                  ok.setOnClickListener(go);
+                  ed.setOnEditorActionListener((v, id, e) -> {
+                      if (id == EditorInfo.IME_ACTION_SEARCH || id == EditorInfo.IME_ACTION_DONE) { go.onClick(v); return true; }
+                      return false;
+                  });
+                  ed.requestFocus();
+              }
+          }
+          EOF_NOTLARIM
+          mkdir -p "app/src/main/java/com/emre/notlarim"
+          cat > "app/src/main/java/com/emre/notlarim/MainActivity.java" <<'EOF_NOTLARIM'
           package com.emre.notlarim;
 
           import android.Manifest;
@@ -86,6 +192,11 @@ jobs:
           import android.app.Notification;
 
           import androidx.webkit.WebViewAssetLoader;
+          import android.graphics.Bitmap;
+          import android.graphics.BitmapFactory;
+          import com.google.mlkit.vision.common.InputImage;
+          import com.google.mlkit.vision.text.TextRecognition;
+          import com.google.mlkit.vision.text.latin.TextRecognizerOptions;
 
           import org.json.JSONArray;
           import org.json.JSONObject;
@@ -169,7 +280,8 @@ jobs:
                   });
                   web.addJavascriptInterface(new Bridge(), "AndroidFS");
                   setContentView(web);
-                  web.loadUrl("https://" + HOST + "/assets/index.html");
+                  String tab = getIntent().getStringExtra("tab");
+                  web.loadUrl("https://" + HOST + "/assets/index.html" + (tab != null ? "#" + tab : ""));
               }
 
               @Override
@@ -188,6 +300,17 @@ jobs:
                   }
                   super.onActivityResult(req, res, data);
               }
+
+              @Override
+              protected void onNewIntent(Intent i) {
+                  super.onNewIntent(i);
+                  setIntent(i);
+                  String tab = i.getStringExtra("tab");
+                  if (tab != null && web != null && tab.matches("[a-z]+")) web.evaluateJavascript("location.hash='" + tab + "'", null);
+              }
+
+              @Override
+              protected void onPause() { super.onPause(); Store.updateAll(this); }
 
               @Override
               protected void onResume() { super.onResume(); if (web != null) web.evaluateJavascript("window.dispatchEvent(new Event('androidresume'))", null); }
@@ -252,6 +375,21 @@ jobs:
                       } catch (Exception e) { }
                       return a.toString();
                   }
+                  @JavascriptInterface public void ocr(String b64, String id) {
+                      try {
+                          byte[] bytes = Base64.decode(b64, Base64.DEFAULT);
+                          Bitmap bm = BitmapFactory.decodeByteArray(bytes, 0, bytes.length);
+                          if (bm == null) { ocrDone(id, null); return; }
+                          InputImage img = InputImage.fromBitmap(bm, 0);
+                          TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS).process(img)
+                                  .addOnSuccessListener(t -> ocrDone(id, t.getText()))
+                                  .addOnFailureListener(e -> ocrDone(id, null));
+                      } catch (Throwable e) { ocrDone(id, null); }
+                  }
+                  private void ocrDone(String id, String text) {
+                      final String js = "window.__ocrDone(" + JSONObject.quote(id) + "," + (text == null ? "null" : JSONObject.quote(text)) + ")";
+                      runOnUiThread(() -> web.evaluateJavascript(js, null));
+                  }
                   @JavascriptInterface public void notify(String title, String body) {
                       try {
                           NotificationManager nm = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
@@ -263,25 +401,511 @@ jobs:
               }
           }
           EOF_NOTLARIM
-          mkdir -p app/src/main/res/drawable
-          cat > app/src/main/res/drawable/ic_fg.xml <<'EOF_NOTLARIM'
+          mkdir -p "app/src/main/java/com/emre/notlarim"
+          cat > "app/src/main/java/com/emre/notlarim/NoteActivity.java" <<'EOF_NOTLARIM'
+          package com.emre.notlarim;
+
+          import android.app.Activity;
+          import android.content.Intent;
+          import android.graphics.Color;
+          import android.graphics.drawable.GradientDrawable;
+          import android.os.Bundle;
+          import android.view.Gravity;
+          import android.widget.FrameLayout;
+          import android.widget.LinearLayout;
+          import android.widget.ScrollView;
+          import android.widget.TextView;
+
+          import java.io.File;
+
+          /** Arama sonucundaki notu küçük bir pencerede gösterir. */
+          public class NoteActivity extends Activity {
+              @Override
+              protected void onCreate(Bundle b) {
+                  super.onCreate(b);
+                  String path = getIntent().getStringExtra("path"), tab = getIntent().getStringExtra("tab");
+                  File f = new File(path == null ? "" : path);
+                  String raw = Store.read(f), body = Store.stripFm(raw).replaceAll("\\s\\^[a-z0-9]{4,}(?=\\n|$)", "");
+                  String ft = Store.fmTitle(raw), title = ft != null && !ft.isEmpty() ? ft : f.getName().replaceAll("\\.md$", "");
+                  float dp = getResources().getDisplayMetrics().density;
+
+                  FrameLayout root = new FrameLayout(this);
+                  root.setOnClickListener(v -> finish());
+                  LinearLayout box = new LinearLayout(this);
+                  box.setOrientation(LinearLayout.VERTICAL);
+                  box.setClickable(true);
+                  int p = (int) (18 * dp);
+                  box.setPadding(p, p, p, p);
+                  GradientDrawable bg = new GradientDrawable(); bg.setColor(Color.parseColor("#1C1A24")); bg.setCornerRadius(22 * dp); box.setBackground(bg);
+
+                  TextView h = new TextView(this);
+                  h.setText(title); h.setTextColor(Color.WHITE); h.setTextSize(19); h.setPadding(0, 0, 0, (int) (8 * dp));
+                  box.addView(h);
+                  ScrollView sv = new ScrollView(this);
+                  TextView t = new TextView(this);
+                  t.setText(body.trim().isEmpty() ? "(boş not)" : body.trim()); t.setTextColor(Color.parseColor("#E9E4F5")); t.setTextSize(15); t.setTextIsSelectable(true);
+                  sv.addView(t);
+                  box.addView(sv, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1));
+
+                  LinearLayout row = new LinearLayout(this);
+                  row.setGravity(Gravity.END);
+                  row.setPadding(0, (int) (10 * dp), 0, 0);
+                  TextView close = btn("Kapat", "#332E40", dp), open = btn("Uygulamada aç", "#7B5CF0", dp);
+                  close.setOnClickListener(v -> finish());
+                  open.setOnClickListener(v -> {
+                      startActivity(new Intent(this, MainActivity.class).putExtra("tab", tab).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+                      finish();
+                  });
+                  row.addView(close); row.addView(open);
+                  box.addView(row);
+
+                  int m = (int) (20 * dp);
+                  FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, (int) (getResources().getDisplayMetrics().heightPixels * 0.6), Gravity.CENTER);
+                  lp.setMargins(m, m, m, m);
+                  root.addView(box, lp);
+                  setContentView(root);
+              }
+
+              private TextView btn(String s, String color, float dp) {
+                  TextView v = new TextView(this);
+                  v.setText(s); v.setTextColor(Color.WHITE); v.setTextSize(15);
+                  v.setPadding((int) (16 * dp), (int) (10 * dp), (int) (16 * dp), (int) (10 * dp));
+                  GradientDrawable g = new GradientDrawable(); g.setColor(Color.parseColor(color)); g.setCornerRadius(16 * dp); v.setBackground(g);
+                  LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+                  lp.setMarginStart((int) (8 * dp));
+                  v.setLayoutParams(lp);
+                  return v;
+              }
+          }
+          EOF_NOTLARIM
+          mkdir -p "app/src/main/java/com/emre/notlarim"
+          cat > "app/src/main/java/com/emre/notlarim/QuickWidget.java" <<'EOF_NOTLARIM'
+          package com.emre.notlarim;
+
+          import android.appwidget.AppWidgetManager;
+          import android.appwidget.AppWidgetProvider;
+          import android.content.Context;
+          import android.widget.RemoteViews;
+
+          public class QuickWidget extends AppWidgetProvider {
+              @Override
+              public void onUpdate(Context c, AppWidgetManager m, int[] ids) {
+                  RemoteViews v = new RemoteViews(c.getPackageName(), R.layout.widget_quick);
+                  v.setOnClickPendingIntent(R.id.q_not, W.input(c, "not", 11));
+                  v.setOnClickPendingIntent(R.id.q_gorev, W.input(c, "gorev", 12));
+                  v.setOnClickPendingIntent(R.id.q_gunluk, W.input(c, "gunluk", 13));
+                  for (int id : ids) m.updateAppWidget(id, v);
+              }
+          }
+          EOF_NOTLARIM
+          mkdir -p "app/src/main/java/com/emre/notlarim"
+          cat > "app/src/main/java/com/emre/notlarim/SearchWidget.java" <<'EOF_NOTLARIM'
+          package com.emre.notlarim;
+
+          import android.appwidget.AppWidgetManager;
+          import android.appwidget.AppWidgetProvider;
+          import android.content.Context;
+          import android.view.View;
+          import android.widget.RemoteViews;
+
+          import java.util.List;
+
+          public class SearchWidget extends AppWidgetProvider {
+              static final int[] ROWS = {R.id.s_r0, R.id.s_r1, R.id.s_r2, R.id.s_r3, R.id.s_r4};
+
+              @Override
+              public void onUpdate(Context c, AppWidgetManager m, int[] ids) {
+                  RemoteViews v = new RemoteViews(c.getPackageName(), R.layout.widget_search);
+                  String q = c.getSharedPreferences("n", Context.MODE_PRIVATE).getString("q", "");
+                  v.setTextViewText(R.id.s_bar, q.isEmpty() ? "🔍  Notlarda ara" : "🔍  " + q);
+                  v.setOnClickPendingIntent(R.id.s_bar, W.input(c, "ara", 31));
+                  List<Store.Hit> hs = Store.search(c, q, ROWS.length);
+                  v.setTextViewText(R.id.s_info, q.isEmpty() ? "Aramak için dokun" : hs.isEmpty() ? "Sonuç yok" : hs.size() + " sonuç" + (hs.size() == ROWS.length ? " (en yeniler)" : ""));
+                  for (int i = 0; i < ROWS.length; i++) {
+                      if (i < hs.size()) {
+                          Store.Hit h = hs.get(i);
+                          v.setViewVisibility(ROWS[i], View.VISIBLE);
+                          v.setTextViewText(ROWS[i], h.title + "\n" + h.snip);
+                          v.setOnClickPendingIntent(ROWS[i], W.note(c, h.path, h.tab, 40 + i));
+                      } else v.setViewVisibility(ROWS[i], View.GONE);
+                  }
+                  for (int id : ids) m.updateAppWidget(id, v);
+              }
+          }
+          EOF_NOTLARIM
+          mkdir -p "app/src/main/java/com/emre/notlarim"
+          cat > "app/src/main/java/com/emre/notlarim/Store.java" <<'EOF_NOTLARIM'
+          package com.emre.notlarim;
+
+          import android.appwidget.AppWidgetManager;
+          import android.content.ComponentName;
+          import android.content.Context;
+          import android.content.Intent;
+          import android.os.Environment;
+
+          import java.io.File;
+          import java.io.FileOutputStream;
+          import java.nio.charset.StandardCharsets;
+          import java.nio.file.Files;
+          import java.text.SimpleDateFormat;
+          import java.util.ArrayList;
+          import java.util.Calendar;
+          import java.util.Collections;
+          import java.util.Date;
+          import java.util.List;
+          import java.util.Locale;
+          import java.util.regex.Matcher;
+          import java.util.regex.Pattern;
+
+          /** Widget'lar ve hızlı ekleme için klasör yardımcıları. */
+          public class Store {
+              static final Locale TR = new Locale("tr", "TR");
+
+              static File root(Context c) {
+                  String r = c.getSharedPreferences("n", Context.MODE_PRIVATE).getString("root", "");
+                  if (r == null || r.isEmpty()) r = new File(Environment.getExternalStorageDirectory(), "Notlarım").getAbsolutePath();
+                  return new File(r);
+              }
+
+              static String read(File f) {
+                  try { return new String(Files.readAllBytes(f.toPath()), StandardCharsets.UTF_8); } catch (Exception e) { return ""; }
+              }
+
+              static boolean write(File f, String text) {
+                  try {
+                      File d = f.getParentFile();
+                      if (d != null && !d.exists()) d.mkdirs();
+                      try (FileOutputStream o = new FileOutputStream(f)) { o.write(text.getBytes(StandardCharsets.UTF_8)); }
+                      return true;
+                  } catch (Exception e) { return false; }
+              }
+
+              static String today() { return new SimpleDateFormat("yyyy-MM-dd", Locale.US).format(new Date()); }
+
+              static String day(int add) { Calendar c = Calendar.getInstance(); c.add(Calendar.DATE, add); return new SimpleDateFormat("yyyy-MM-dd", Locale.US).format(c.getTime()); }
+
+              static String safe(String s) {
+                  String t = s.replaceAll("[\\\\/:*?\"<>|#^\\[\\]\\r\\n\\t]", " ").replaceAll("\\s+", " ").trim();
+                  if (t.length() > 50) t = t.substring(0, 50).trim();
+                  return t.isEmpty() ? "Not" : t;
+              }
+
+              static File unique(File dir, String name) {
+                  File f = new File(dir, name + ".md");
+                  int n = 2;
+                  while (f.exists()) f = new File(dir, name + " " + (n++) + ".md");
+                  return f;
+              }
+
+              static String stripFm(String t) {
+                  if (t.startsWith("---\n") || t.startsWith("---\r\n")) {
+                      int e = t.indexOf("\n---", 4);
+                      if (e > 0) { int nl = t.indexOf('\n', e + 4); return nl > 0 ? t.substring(nl + 1) : ""; }
+                  }
+                  return t;
+              }
+
+              static String fmTitle(String t) {
+                  Matcher m = Pattern.compile("(?m)^title:\\s*\"?(.*?)\"?\\s*$").matcher(t.length() > 600 ? t.substring(0, 600) : t);
+                  return m.find() && t.startsWith("---") ? m.group(1) : null;
+              }
+
+              /* ---------- hızlı ekleme ---------- */
+              static boolean addNote(Context c, String text) {
+                  String first = text.trim().split("\n")[0];
+                  return write(unique(new File(root(c), "Pano"), safe(first)), text.trim() + "\n");
+              }
+
+              static boolean addJournal(Context c, String text) {
+                  String name = new SimpleDateFormat("yyyy-MM-dd HHmm", Locale.US).format(new Date());
+                  return write(unique(new File(root(c), "Günlük"), name), text.trim() + "\n");
+              }
+
+              static boolean addTask(Context c, String text) {
+                  String t = " " + text.trim().replace('\n', ' ') + " ", date = null, time = null;
+                  String low = t.toLowerCase(TR);
+                  if (low.contains(" bugün ")) { date = today(); t = t.replaceAll("(?i) bugün ", " "); }
+                  else if (low.contains(" yarın ")) { date = day(1); t = t.replaceAll("(?i) yarın ", " "); }
+                  Matcher m = Pattern.compile("\\s(?:saat\\s+)?(\\d{1,2})[:.](\\d{2})(?:'?[dt][ae])?\\s").matcher(t);
+                  if (m.find()) { time = String.format(Locale.US, "%02d:%s", Integer.parseInt(m.group(1)), m.group(2)); t = t.substring(0, m.start()) + " " + t.substring(m.end()); }
+                  else {
+                      m = Pattern.compile("\\s(?:saat\\s+)?(\\d{1,2})'[dt][ae]\\s").matcher(t);
+                      if (m.find()) { int h = Integer.parseInt(m.group(1)); if (h >= 1 && h < 7) h += 12; time = String.format(Locale.US, "%02d:00", h); t = t.substring(0, m.start()) + " " + t.substring(m.end()); }
+                  }
+                  if (time != null && date == null) date = today();
+                  String line = "- [ ] " + t.trim().replaceAll("\\s+", " ") + (date != null ? " 📅 " + date : "") + (time != null ? " ⏰ " + time : "") + " ➕ " + today();
+                  File f = new File(new File(root(c), "Görevler"), "Gelen Kutusu.md");
+                  String cur = read(f);
+                  if (cur.isEmpty()) cur = "# Gelen Kutusu\n\n";
+                  if (!cur.endsWith("\n")) cur += "\n";
+                  return write(f, cur + line + "\n");
+              }
+
+              /* ---------- bugün ---------- */
+              static class Task { String date, time, title; boolean over; }
+
+              static List<Task> todayTasks(Context c) {
+                  List<Task> out = new ArrayList<>();
+                  File[] fs = new File(root(c), "Görevler").listFiles();
+                  if (fs == null) return out;
+                  String td = today();
+                  Pattern dp = Pattern.compile("📅\\s*(\\d{4}-\\d{2}-\\d{2})"), tp = Pattern.compile("⏰\\s*(\\d{1,2}:\\d{2})");
+                  for (File f : fs) {
+                      if (!f.getName().endsWith(".md") || f.getName().equals("Sayaçlar.md")) continue;
+                      for (String l : read(f).split("\n")) {
+                          if (!l.matches("^\\s*[-*] \\[ \\] .*")) continue;
+                          Matcher dm = dp.matcher(l);
+                          if (!dm.find()) continue;
+                          String d = dm.group(1);
+                          if (d.compareTo(td) > 0) continue;
+                          Task k = new Task(); k.date = d; k.over = d.compareTo(td) < 0;
+                          Matcher tm = tp.matcher(l); k.time = tm.find() ? tm.group(1) : null;
+                          k.title = l.replaceFirst("^\\s*[-*] \\[ \\] ", "").replaceAll("(📅|⏰|✅|➕)\\s*\\S+", "").replaceAll("🔁\\s*[^📅⏰✅➕🔺⏫🔼🔽#^]*", "")
+                                  .replaceAll("[🔺⏫🔼🔽]", "").replaceAll("\\s\\^[\\w-]+\\s*$", "").replaceAll("\\s+", " ").trim();
+                          out.add(k);
+                      }
+                  }
+                  Collections.sort(out, (a, b) -> {
+                      int x = a.date.compareTo(b.date); if (x != 0) return x;
+                      return (a.time == null ? "99" : a.time).compareTo(b.time == null ? "99" : b.time);
+                  });
+                  return out;
+              }
+
+              /* ---------- arama ---------- */
+              static class Hit { String path, title, snip, tab; long mt; }
+
+              static final String[][] DIRS = {{"Pano", "pano"}, {"Pano/Arşiv", "pano"}, {"Günlük", "gunluk"}, {"Defter", "defter"}, {"Defter/Günler", "defter"}, {"Görevler", "gorevler"}};
+
+              static List<Hit> search(Context c, String q, int max) {
+                  List<Hit> out = new ArrayList<>();
+                  if (q == null || q.trim().isEmpty()) return out;
+                  String ql = q.trim().toLowerCase(TR);
+                  File r = root(c);
+                  for (String[] d : DIRS) {
+                      File[] fs = new File(r, d[0]).listFiles();
+                      if (fs == null) continue;
+                      for (File f : fs) {
+                          if (!f.isFile() || !f.getName().endsWith(".md")) continue;
+                          String raw = read(f), body = stripFm(raw), name = f.getName().replaceAll("\\.md$", "");
+                          String low = (name + "\n" + body).toLowerCase(TR);
+                          int i = low.indexOf(ql);
+                          if (i < 0) continue;
+                          Hit h = new Hit(); h.path = f.getAbsolutePath(); h.tab = d[1]; h.mt = f.lastModified();
+                          String ft = fmTitle(raw); h.title = ft != null && !ft.isEmpty() ? ft : name;
+                          int bi = body.toLowerCase(TR).indexOf(ql);
+                          String plain = body.replaceAll("\\s\\^[a-z0-9]{4,}", "").replaceAll("(📅|⏰|➕|✅)\\s*\\S+", "").replaceAll("[\\t ]+", " ");
+                          if (bi >= 0) { int pi = plain.toLowerCase(TR).indexOf(ql); if (pi < 0) pi = 0; int s = Math.max(0, pi - 30); h.snip = (s > 0 ? "…" : "") + plain.substring(s, Math.min(plain.length(), pi + 70)).replace('\n', ' ').trim(); }
+                          else h.snip = plain.trim().replace('\n', ' ');
+                          if (h.snip.length() > 110) h.snip = h.snip.substring(0, 110) + "…";
+                          out.add(h);
+                      }
+                  }
+                  Collections.sort(out, (a, b) -> Long.compare(b.mt, a.mt));
+                  return out.size() > max ? out.subList(0, max) : out;
+              }
+
+              static void updateAll(Context c) {
+                  AppWidgetManager m = AppWidgetManager.getInstance(c);
+                  for (Class<?> k : new Class<?>[]{TodayWidget.class, SearchWidget.class}) {
+                      int[] ids = m.getAppWidgetIds(new ComponentName(c, k));
+                      if (ids.length == 0) continue;
+                      Intent i = new Intent(c, k).setAction(AppWidgetManager.ACTION_APPWIDGET_UPDATE).putExtra(AppWidgetManager.EXTRA_APPWIDGET_IDS, ids);
+                      c.sendBroadcast(i);
+                  }
+              }
+          }
+          EOF_NOTLARIM
+          mkdir -p "app/src/main/java/com/emre/notlarim"
+          cat > "app/src/main/java/com/emre/notlarim/TodayWidget.java" <<'EOF_NOTLARIM'
+          package com.emre.notlarim;
+
+          import android.appwidget.AppWidgetManager;
+          import android.appwidget.AppWidgetProvider;
+          import android.content.Context;
+          import android.widget.RemoteViews;
+
+          import java.util.List;
+
+          public class TodayWidget extends AppWidgetProvider {
+              @Override
+              public void onUpdate(Context c, AppWidgetManager m, int[] ids) {
+                  RemoteViews v = new RemoteViews(c.getPackageName(), R.layout.widget_today);
+                  List<Store.Task> ts = Store.todayTasks(c);
+                  StringBuilder b = new StringBuilder();
+                  int n = 0;
+                  for (Store.Task t : ts) {
+                      if (n == 8) { b.append("… ve ").append(ts.size() - 8).append(" görev daha"); break; }
+                      b.append(t.over ? "⚠ " : "• ").append(t.time != null ? t.time + "  " : "").append(t.title).append('\n');
+                      n++;
+                  }
+                  v.setTextViewText(R.id.t_title, ts.isEmpty() ? "Bugün" : "Bugün · " + ts.size());
+                  v.setTextViewText(R.id.t_list, ts.isEmpty() ? "Bugün için görev yok." : b.toString().trim());
+                  v.setOnClickPendingIntent(R.id.t_root, W.app(c, "gorevler", 21));
+                  v.setOnClickPendingIntent(R.id.t_add, W.input(c, "gorev", 22));
+                  for (int id : ids) m.updateAppWidget(id, v);
+              }
+          }
+          EOF_NOTLARIM
+          mkdir -p "app/src/main/java/com/emre/notlarim"
+          cat > "app/src/main/java/com/emre/notlarim/W.java" <<'EOF_NOTLARIM'
+          package com.emre.notlarim;
+
+          import android.app.PendingIntent;
+          import android.content.Context;
+          import android.content.Intent;
+
+          /** PendingIntent yardımcıları. */
+          class W {
+              static PendingIntent input(Context c, String mode, int code) {
+                  Intent i = new Intent(c, InputActivity.class).putExtra("mode", mode).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK);
+                  return PendingIntent.getActivity(c, code, i, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+              }
+              static PendingIntent app(Context c, String tab, int code) {
+                  Intent i = new Intent(c, MainActivity.class).putExtra("tab", tab).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                  return PendingIntent.getActivity(c, code, i, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+              }
+              static PendingIntent note(Context c, String path, String tab, int code) {
+                  Intent i = new Intent(c, NoteActivity.class).putExtra("path", path).putExtra("tab", tab).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK);
+                  return PendingIntent.getActivity(c, code, i, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+              }
+          }
+          EOF_NOTLARIM
+          mkdir -p "app/src/main/res/xml"
+          cat > "app/src/main/res/xml/widget_quick_info.xml" <<'EOF_NOTLARIM'
+          <appwidget-provider xmlns:android="http://schemas.android.com/apk/res/android" android:minWidth="250dp" android:minHeight="50dp"
+              android:targetCellWidth="4" android:targetCellHeight="1" android:resizeMode="horizontal|vertical" android:widgetCategory="home_screen"
+              android:initialLayout="@layout/widget_quick" android:updatePeriodMillis="0" android:description="@string/w_quick"/>
+          EOF_NOTLARIM
+          mkdir -p "app/src/main/res/xml"
+          cat > "app/src/main/res/xml/widget_search_info.xml" <<'EOF_NOTLARIM'
+          <appwidget-provider xmlns:android="http://schemas.android.com/apk/res/android" android:minWidth="250dp" android:minHeight="180dp"
+              android:targetCellWidth="4" android:targetCellHeight="3" android:resizeMode="horizontal|vertical" android:widgetCategory="home_screen"
+              android:initialLayout="@layout/widget_search" android:updatePeriodMillis="1800000" android:description="@string/w_search"/>
+          EOF_NOTLARIM
+          mkdir -p "app/src/main/res/xml"
+          cat > "app/src/main/res/xml/widget_today_info.xml" <<'EOF_NOTLARIM'
+          <appwidget-provider xmlns:android="http://schemas.android.com/apk/res/android" android:minWidth="250dp" android:minHeight="110dp"
+              android:targetCellWidth="4" android:targetCellHeight="2" android:resizeMode="horizontal|vertical" android:widgetCategory="home_screen"
+              android:initialLayout="@layout/widget_today" android:updatePeriodMillis="1800000" android:description="@string/w_today"/>
+          EOF_NOTLARIM
+          mkdir -p "app/src/main/res/mipmap-anydpi-v26"
+          cat > "app/src/main/res/mipmap-anydpi-v26/ic_launcher.xml" <<'EOF_NOTLARIM'
+          <?xml version="1.0" encoding="utf-8"?>
+          <adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+            <background android:drawable="@color/ic_bg" /><foreground android:drawable="@drawable/ic_fg" />
+          </adaptive-icon>
+          EOF_NOTLARIM
+          mkdir -p "app/src/main/res/values"
+          cat > "app/src/main/res/values/colors.xml" <<'EOF_NOTLARIM'
+          <resources><color name="ic_bg">#7B5CF0</color></resources>
+          EOF_NOTLARIM
+          mkdir -p "app/src/main/res/values"
+          cat > "app/src/main/res/values/strings.xml" <<'EOF_NOTLARIM'
+          <resources>
+            <string name="w_quick">Hızlı ekle: not, görev, günlük</string>
+            <string name="w_today">Bugünün görevleri</string>
+            <string name="w_search">Notlarda ara</string>
+          </resources>
+          EOF_NOTLARIM
+          mkdir -p "app/src/main/res/values"
+          cat > "app/src/main/res/values/styles.xml" <<'EOF_NOTLARIM'
+          <resources>
+            <style name="WRow">
+              <item name="android:layout_width">match_parent</item>
+              <item name="android:layout_height">wrap_content</item>
+              <item name="android:layout_marginTop">6dp</item>
+              <item name="android:padding">8dp</item>
+              <item name="android:background">@drawable/w_row</item>
+              <item name="android:textColor">#ECE7F7</item>
+              <item name="android:textSize">13sp</item>
+              <item name="android:maxLines">2</item>
+              <item name="android:ellipsize">end</item>
+              <item name="android:visibility">gone</item>
+            </style>
+            <style name="Alt" parent="@android:style/Theme.DeviceDefault.NoActionBar">
+              <item name="android:windowIsTranslucent">true</item>
+              <item name="android:windowBackground">@android:color/transparent</item>
+              <item name="android:windowNoTitle">true</item>
+              <item name="android:backgroundDimEnabled">true</item>
+              <item name="android:windowAnimationStyle">@android:style/Animation.InputMethod</item>
+            </style>
+          </resources>
+          EOF_NOTLARIM
+          mkdir -p "app/src/main/res/layout"
+          cat > "app/src/main/res/layout/widget_quick.xml" <<'EOF_NOTLARIM'
+          <?xml version="1.0" encoding="utf-8"?>
+          <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android" android:layout_width="match_parent" android:layout_height="match_parent"
+              android:orientation="horizontal" android:padding="8dp" android:background="@drawable/w_bg" android:gravity="center">
+            <TextView android:id="@+id/q_not" android:layout_width="0dp" android:layout_weight="1" android:layout_height="match_parent" android:layout_margin="4dp"
+                android:background="@drawable/w_btn" android:gravity="center" android:text="＋ Not" android:textColor="#FFFFFF" android:textSize="15sp" android:textStyle="bold"/>
+            <TextView android:id="@+id/q_gorev" android:layout_width="0dp" android:layout_weight="1" android:layout_height="match_parent" android:layout_margin="4dp"
+                android:background="@drawable/w_btn" android:gravity="center" android:text="＋ Görev" android:textColor="#FFFFFF" android:textSize="15sp" android:textStyle="bold"/>
+            <TextView android:id="@+id/q_gunluk" android:layout_width="0dp" android:layout_weight="1" android:layout_height="match_parent" android:layout_margin="4dp"
+                android:background="@drawable/w_btn" android:gravity="center" android:text="＋ Günlük" android:textColor="#FFFFFF" android:textSize="15sp" android:textStyle="bold"/>
+          </LinearLayout>
+          EOF_NOTLARIM
+          mkdir -p "app/src/main/res/layout"
+          cat > "app/src/main/res/layout/widget_search.xml" <<'EOF_NOTLARIM'
+          <?xml version="1.0" encoding="utf-8"?>
+          <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android" android:layout_width="match_parent" android:layout_height="match_parent"
+              android:orientation="vertical" android:padding="12dp" android:background="@drawable/w_bg">
+            <TextView android:id="@+id/s_bar" android:layout_width="match_parent" android:layout_height="44dp" android:background="@drawable/w_field"
+                android:gravity="center_vertical" android:paddingStart="14dp" android:paddingEnd="14dp" android:text="🔍  Notlarda ara" android:textColor="#BDB5D6" android:textSize="15sp"/>
+            <TextView android:id="@+id/s_info" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="6dp"
+                android:textColor="#9A93B0" android:textSize="12sp" android:text=""/>
+            <TextView android:id="@+id/s_r0" style="@style/WRow"/><TextView android:id="@+id/s_r1" style="@style/WRow"/><TextView android:id="@+id/s_r2" style="@style/WRow"/>
+            <TextView android:id="@+id/s_r3" style="@style/WRow"/><TextView android:id="@+id/s_r4" style="@style/WRow"/>
+          </LinearLayout>
+          EOF_NOTLARIM
+          mkdir -p "app/src/main/res/layout"
+          cat > "app/src/main/res/layout/widget_today.xml" <<'EOF_NOTLARIM'
+          <?xml version="1.0" encoding="utf-8"?>
+          <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android" android:id="@+id/t_root" android:layout_width="match_parent" android:layout_height="match_parent"
+              android:orientation="vertical" android:padding="14dp" android:background="@drawable/w_bg">
+            <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal" android:gravity="center_vertical">
+              <TextView android:id="@+id/t_title" android:layout_width="0dp" android:layout_weight="1" android:layout_height="wrap_content" android:text="Bugün"
+                  android:textColor="#FFFFFF" android:textSize="18sp" android:textStyle="bold"/>
+              <TextView android:id="@+id/t_add" android:layout_width="wrap_content" android:layout_height="wrap_content" android:paddingStart="12dp" android:paddingEnd="12dp"
+                  android:paddingTop="4dp" android:paddingBottom="4dp" android:background="@drawable/w_btn" android:text="＋" android:textColor="#FFFFFF" android:textSize="18sp"/>
+            </LinearLayout>
+            <TextView android:id="@+id/t_list" android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1" android:layout_marginTop="8dp"
+                android:textColor="#E9E4F5" android:textSize="14sp" android:lineSpacingExtra="4dp" android:text="Yükleniyor…"/>
+          </LinearLayout>
+          EOF_NOTLARIM
+          mkdir -p "app/src/main/res/drawable"
+          cat > "app/src/main/res/drawable/ic_fg.xml" <<'EOF_NOTLARIM'
           <vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
             <path android:fillColor="#FFFFFF" android:pathData="M38,30h32a4,4 0 0 1 4,4v40a4,4 0 0 1 -4,4h-32a4,4 0 0 1 -4,-4v-40a4,4 0 0 1 4,-4z"/>
             <path android:fillColor="#FF7F7F" android:pathData="M60,30h8v18l-4,-3l-4,3z"/>
             <path android:fillColor="#9B85F2" android:pathData="M44,58h20v3h-20z M44,65h14v3h-14z"/>
           </vector>
           EOF_NOTLARIM
-          mkdir -p app/src/main/res/values
-          cat > app/src/main/res/values/colors.xml <<'EOF_NOTLARIM'
-          <resources><color name="ic_bg">#7B5CF0</color></resources>
+          mkdir -p "app/src/main/res/drawable"
+          cat > "app/src/main/res/drawable/w_bg.xml" <<'EOF_NOTLARIM'
+          <shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">
+            <solid android:color="#F21C1A24"/><corners android:radius="22dp"/>
+          </shape>
           EOF_NOTLARIM
-          mkdir -p app/src/main/res/mipmap-anydpi-v26
-          cat > app/src/main/res/mipmap-anydpi-v26/ic_launcher.xml <<'EOF_NOTLARIM'
-          <?xml version="1.0" encoding="utf-8"?>
-          <adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
-            <background android:drawable="@color/ic_bg" /><foreground android:drawable="@drawable/ic_fg" />
-          </adaptive-icon>
+          mkdir -p "app/src/main/res/drawable"
+          cat > "app/src/main/res/drawable/w_btn.xml" <<'EOF_NOTLARIM'
+          <shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">
+            <solid android:color="#7B5CF0"/><corners android:radius="16dp"/>
+          </shape>
           EOF_NOTLARIM
+          mkdir -p "app/src/main/res/drawable"
+          cat > "app/src/main/res/drawable/w_field.xml" <<'EOF_NOTLARIM'
+          <shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">
+            <solid android:color="#332E40"/><corners android:radius="22dp"/>
+          </shape>
+          EOF_NOTLARIM
+          mkdir -p "app/src/main/res/drawable"
+          cat > "app/src/main/res/drawable/w_row.xml" <<'EOF_NOTLARIM'
+          <shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">
+            <solid android:color="#26222F"/><corners android:radius="12dp"/>
+          </shape>
+          EOF_NOTLARIM
+          echo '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' | base64 -d > app/notlarim.jks
           mkdir -p app/src/main/assets
           cp index.html app/src/main/assets/index.html
       - name: APK derle
