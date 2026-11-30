@@ -2,6 +2,8 @@ name: APK
 on:
   push:
   workflow_dispatch:
+permissions:
+  contents: write
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -155,8 +157,13 @@ jobs:
                   web.setWebChromeClient(new WebChromeClient() {
                       @Override
                       public boolean onShowFileChooser(WebView v, ValueCallback<Uri[]> cb, FileChooserParams p) {
+                          if (fileCb != null) fileCb.onReceiveValue(null);
                           fileCb = cb;
-                          try { startActivityForResult(p.createIntent(), 7); } catch (Exception e) { fileCb = null; return false; }
+                          Intent i = new Intent(Intent.ACTION_GET_CONTENT);
+                          i.addCategory(Intent.CATEGORY_OPENABLE);
+                          i.setType("image/*");
+                          if (p.getMode() == FileChooserParams.MODE_OPEN_MULTIPLE) i.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
+                          try { startActivityForResult(Intent.createChooser(i, "Fotoğraf seç"), 7); } catch (Exception e) { fileCb = null; return false; }
                           return true;
                       }
                   });
@@ -167,7 +174,18 @@ jobs:
 
               @Override
               protected void onActivityResult(int req, int res, Intent data) {
-                  if (req == 7 && fileCb != null) { fileCb.onReceiveValue(WebChromeClient.FileChooserParams.parseResult(res, data)); fileCb = null; }
+                  if (req == 7 && fileCb != null) {
+                      Uri[] r = null;
+                      if (res == RESULT_OK && data != null) {
+                          if (data.getClipData() != null) {
+                              int n = data.getClipData().getItemCount();
+                              r = new Uri[n];
+                              for (int k = 0; k < n; k++) r[k] = data.getClipData().getItemAt(k).getUri();
+                          } else if (data.getData() != null) r = new Uri[]{data.getData()};
+                      }
+                      fileCb.onReceiveValue(r);
+                      fileCb = null;
+                  }
                   super.onActivityResult(req, res, data);
               }
 
@@ -268,6 +286,14 @@ jobs:
           cp index.html app/src/main/assets/index.html
       - name: APK derle
         run: gradle assembleDebug --no-daemon
+      - name: APK adini duzelt
+        run: cp app/build/outputs/apk/debug/app-debug.apk Notlarim.apk
+      - uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ github.run_number }}
+          name: Notlarım ${{ github.run_number }}
+          body: Telefona indirip kur. Notların silinmez, klasörde duruyor.
+          files: Notlarim.apk
       - uses: actions/upload-artifact@v4
         with:
           name: Notlarim-apk
