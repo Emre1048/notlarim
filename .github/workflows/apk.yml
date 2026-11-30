@@ -70,6 +70,20 @@ jobs:
               <activity android:name=".NoteActivity" android:exported="false" android:theme="@style/Alt" android:excludeFromRecents="true" android:taskAffinity=".not" />
               <activity android:name=".PickActivity" android:exported="false" android:theme="@style/Alt" android:excludeFromRecents="true" android:taskAffinity=".sec" />
               <activity android:name=".CaptureActivity" android:exported="false" android:theme="@style/Alt" android:excludeFromRecents="true" android:taskAffinity=".yakala" />
+              <activity android:name=".ShareActivity" android:exported="true" android:label="Pano'ya ekle" android:theme="@android:style/Theme.Translucent.NoTitleBar"
+                  android:excludeFromRecents="true" android:taskAffinity=".paylas" android:noHistory="true">
+                <intent-filter>
+                  <action android:name="android.intent.action.SEND" />
+                  <category android:name="android.intent.category.DEFAULT" />
+                  <data android:mimeType="text/plain" />
+                </intent-filter>
+                <intent-filter>
+                  <action android:name="android.intent.action.SEND" />
+                  <action android:name="android.intent.action.SEND_MULTIPLE" />
+                  <category android:name="android.intent.category.DEFAULT" />
+                  <data android:mimeType="image/*" />
+                </intent-filter>
+              </activity>
               <activity android:name=".ActActivity" android:exported="false" android:theme="@android:style/Theme.Translucent.NoTitleBar" android:excludeFromRecents="true"
                   android:taskAffinity=".act" android:noHistory="true" />
               <receiver android:name=".Reminders" android:exported="true">
@@ -571,6 +585,128 @@ jobs:
               }
           }
           EOF_NOTLARIM
+          cat > "app/src/main/java/com/emre/notlarim/LinkPreview.java" <<'EOF_NOTLARIM'
+          package com.emre.notlarim;
+
+          import android.content.Context;
+
+          import org.json.JSONObject;
+
+          import java.io.ByteArrayOutputStream;
+          import java.io.File;
+          import java.io.FileOutputStream;
+          import java.io.InputStream;
+          import java.net.HttpURLConnection;
+          import java.net.URL;
+          import java.nio.charset.Charset;
+          import java.nio.charset.StandardCharsets;
+          import java.util.regex.Matcher;
+          import java.util.regex.Pattern;
+
+          /** Bağlantının başlığını, sitesini ve kapak görselini çeker (Keep'teki gibi önizleme). Görsel ekler/ klasörüne iner. */
+          class LinkPreview {
+              static final String UA = "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Mobile Safari/537.36";
+
+              static HttpURLConnection open(String u) throws Exception {
+                  for (int i = 0; i < 6; i++) {
+                      HttpURLConnection h = (HttpURLConnection) new URL(u).openConnection();
+                      h.setInstanceFollowRedirects(false);
+                      h.setConnectTimeout(8000); h.setReadTimeout(10000);
+                      h.setRequestProperty("User-Agent", UA);
+                      h.setRequestProperty("Accept-Language", "tr-TR,tr;q=0.9,en;q=0.8");
+                      int c = h.getResponseCode();
+                      if (c >= 300 && c < 400 && h.getHeaderField("Location") != null) { u = new URL(new URL(u), h.getHeaderField("Location")).toString(); h.disconnect(); continue; }
+                      return h;
+                  }
+                  throw new Exception("çok fazla yönlendirme");
+              }
+
+              static byte[] read(InputStream in, int max) throws Exception {
+                  ByteArrayOutputStream o = new ByteArrayOutputStream();
+                  byte[] b = new byte[16384]; int n;
+                  while ((n = in.read(b)) > 0) { o.write(b, 0, n); if (o.size() > max) break; }
+                  in.close();
+                  return o.toByteArray();
+              }
+
+              static String ent(String s) {
+                  if (s == null) return null;
+                  s = s.replace("&amp;", "&").replace("&quot;", "\"").replace("&#39;", "'").replace("&apos;", "'").replace("&lt;", "<").replace("&gt;", ">").replace("&nbsp;", " ");
+                  Matcher m = Pattern.compile("&#(x?)([0-9a-fA-F]+);").matcher(s);
+                  StringBuffer sb = new StringBuffer();
+                  while (m.find()) {
+                      try { m.appendReplacement(sb, Matcher.quoteReplacement(new String(Character.toChars(Integer.parseInt(m.group(2), m.group(1).isEmpty() ? 10 : 16))))); }
+                      catch (Exception e) { m.appendReplacement(sb, ""); }
+                  }
+                  m.appendTail(sb);
+                  return s.isEmpty() ? s : sb.toString().replaceAll("\\s+", " ").trim();
+              }
+
+              static String meta(String html, String... keys) {
+                  for (String k : keys) {
+                      Matcher m = Pattern.compile("<meta[^>]+(?:property|name)\\s*=\\s*[\"']" + Pattern.quote(k) + "[\"'][^>]*>", Pattern.CASE_INSENSITIVE).matcher(html);
+                      while (m.find()) {
+                          Matcher c = Pattern.compile("content\\s*=\\s*(\"([^\"]*)\"|'([^']*)')", Pattern.CASE_INSENSITIVE).matcher(m.group());
+                          if (c.find()) { String v = c.group(2) != null ? c.group(2) : c.group(3); if (v != null && !v.trim().isEmpty()) return ent(v); }
+                      }
+                  }
+                  return null;
+              }
+
+              /** {u,t,s,i} ya da null. */
+              static JSONObject fetch(Context ctx, String url) {
+                  try {
+                      HttpURLConnection h = open(url);
+                      String ct = h.getContentType() == null ? "" : h.getContentType().toLowerCase();
+                      String finalUrl = h.getURL().toString();
+                      JSONObject o = new JSONObject();
+                      o.put("u", url);
+                      String host = new URL(finalUrl).getHost().replaceFirst("^www\\.", "");
+                      if (ct.startsWith("image/")) {
+                          String img = saveImg(ctx, read(h.getInputStream(), 4 << 20), ct, url);
+                          o.put("t", url.replaceFirst("^.*/", "")); o.put("s", host); if (img != null) o.put("i", img);
+                          return o;
+                      }
+                      if (!ct.contains("html") && !ct.isEmpty()) { h.disconnect(); return null; }
+                      byte[] raw = read(h.getInputStream(), 600 * 1024);
+                      Charset cs = StandardCharsets.UTF_8;
+                      Matcher cm = Pattern.compile("charset=([\\w-]+)").matcher(ct);
+                      String head = new String(raw, 0, Math.min(raw.length, 4096), StandardCharsets.ISO_8859_1);
+                      Matcher hm = Pattern.compile("<meta[^>]+charset\\s*=\\s*[\"']?([\\w-]+)", Pattern.CASE_INSENSITIVE).matcher(head);
+                      try { if (cm.find()) cs = Charset.forName(cm.group(1)); else if (hm.find()) cs = Charset.forName(hm.group(1)); } catch (Exception e) { }
+                      String html = new String(raw, cs);
+                      String t = meta(html, "og:title", "twitter:title");
+                      if (t == null) { Matcher tm = Pattern.compile("<title[^>]*>([\\s\\S]*?)</title>", Pattern.CASE_INSENSITIVE).matcher(html); if (tm.find()) t = ent(tm.group(1)); }
+                      String s = meta(html, "og:site_name", "application-name");
+                      String im = meta(html, "og:image:secure_url", "og:image", "twitter:image", "twitter:image:src");
+                      if (t == null && im == null) return null;
+                      o.put("t", t == null ? "" : (t.length() > 200 ? t.substring(0, 200) : t));
+                      o.put("s", s == null ? host : s);
+                      if (im != null) {
+                          try {
+                              String iu = new URL(new URL(finalUrl), im).toString();
+                              HttpURLConnection ih = open(iu);
+                              String ict = ih.getContentType() == null ? "image/jpeg" : ih.getContentType().toLowerCase();
+                              if (ict.startsWith("image/")) { String p = saveImg(ctx, read(ih.getInputStream(), 4 << 20), ict, url); if (p != null) o.put("i", p); }
+                          } catch (Exception e) { }
+                      }
+                      return o;
+                  } catch (Exception e) { return null; }
+              }
+
+              static String saveImg(Context c, byte[] data, String ct, String key) {
+                  if (data == null || data.length < 200 || data.length > (4 << 20)) return null;
+                  String ext = ct.contains("png") ? "png" : ct.contains("webp") ? "webp" : ct.contains("gif") ? "gif" : "jpg";
+                  String name = "lp_" + Integer.toHexString(key.hashCode()) + "." + ext;
+                  File f = new File(new File(Store.root(c), "ekler"), name);
+                  try {
+                      f.getParentFile().mkdirs();
+                      try (FileOutputStream o = new FileOutputStream(f)) { o.write(data); }
+                      return "ekler/" + name;
+                  } catch (Exception e) { return null; }
+              }
+          }
+          EOF_NOTLARIM
           cat > "app/src/main/java/com/emre/notlarim/ListService.java" <<'EOF_NOTLARIM'
           package com.emre.notlarim;
 
@@ -685,8 +821,8 @@ jobs:
                       } else if (kind.equals("today")) {
                           v = new RemoteViews(c.getPackageName(), R.layout.w_task);
                           v.setTextViewText(R.id.k_text, r.title.replaceFirst("^○ ", ""));
-                          v.setTextViewTextSize(R.id.k_text, TypedValue.COMPLEX_UNIT_SP, 14 * sc);
-                          v.setTextViewTextSize(R.id.k_chk, TypedValue.COMPLEX_UNIT_SP, 19 * sc);
+                          v.setTextViewTextSize(R.id.k_text, TypedValue.COMPLEX_UNIT_SP, 15 * sc);
+                          v.setTextViewTextSize(R.id.k_chk, TypedValue.COMPLEX_UNIT_SP, 28 * sc);
                           v.setOnClickFillInIntent(R.id.k_text, fill);
                           Intent tk = new Intent().putExtra("op", "tick").putExtra("file", r.file).putExtra("tid", r.tid).putExtra("line", r.line);
                           v.setOnClickFillInIntent(R.id.k_chk, tk);
@@ -874,6 +1010,16 @@ jobs:
                   @JavascriptInterface public int getZoom() { return getSharedPreferences("n", MODE_PRIVATE).getInt("zoom", 100); }
                   @JavascriptInterface public void setWidgetScale(String f) { getSharedPreferences("n", MODE_PRIVATE).edit().putString("wscale", f).apply(); Store.updateAll(MainActivity.this); }
                   @JavascriptInterface public String getWidgetScale() { return getSharedPreferences("n", MODE_PRIVATE).getString("wscale", "1"); }
+                  @JavascriptInterface public void linkPreview(String url, String id) {
+                      new Thread(() -> {
+                          JSONObject o = LinkPreview.fetch(MainActivity.this, url);
+                          final String js = "window.__linkDone(" + JSONObject.quote(id) + "," + (o == null ? "null" : o.toString()) + ")";
+                          runOnUiThread(() -> web.evaluateJavascript(js, null));
+                      }).start();
+                  }
+                  @JavascriptInterface public void openUrl(String url) {
+                      try { startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); } catch (Exception e) { }
+                  }
                   @JavascriptInterface public void reschedule() { Reminders.scheduleAsync(MainActivity.this); Store.updateAll(MainActivity.this); }
                   @JavascriptInterface public String home() { return root().getAbsolutePath(); }
                   @JavascriptInterface public void setRoot(String p) { getSharedPreferences("n", MODE_PRIVATE).edit().putString("root", resolve(p).getAbsolutePath()).apply(); }
@@ -1297,6 +1443,142 @@ jobs:
                       m.updateAppWidget(id, v);
                   }
                   m.notifyAppWidgetViewDataChanged(ids, R.id.s_list);
+              }
+          }
+          EOF_NOTLARIM
+          cat > "app/src/main/java/com/emre/notlarim/ShareActivity.java" <<'EOF_NOTLARIM'
+          package com.emre.notlarim;
+
+          import android.app.Activity;
+          import android.content.Context;
+          import android.content.Intent;
+          import android.graphics.Bitmap;
+          import android.graphics.BitmapFactory;
+          import android.net.Uri;
+          import android.os.Bundle;
+          import android.widget.Toast;
+
+          import com.google.mlkit.vision.common.InputImage;
+          import com.google.mlkit.vision.text.TextRecognition;
+          import com.google.mlkit.vision.text.latin.TextRecognizerOptions;
+
+          import org.json.JSONArray;
+          import org.json.JSONObject;
+
+          import java.io.File;
+          import java.io.FileOutputStream;
+          import java.io.InputStream;
+          import java.io.OutputStream;
+          import java.text.SimpleDateFormat;
+          import java.util.ArrayList;
+          import java.util.Date;
+          import java.util.List;
+          import java.util.Locale;
+          import java.util.regex.Matcher;
+          import java.util.regex.Pattern;
+
+          /** Başka uygulamalardan "Paylaş › Notlarım": bağlantı, metin ve fotoğraflar Pano'ya not olur. */
+          public class ShareActivity extends Activity {
+              static final Pattern URL = Pattern.compile("https?://[^\\s<>()\\[\\]\"'`]+");
+
+              @Override
+              protected void onCreate(Bundle b) {
+                  super.onCreate(b);
+                  Intent in = getIntent();
+                  String text = in.getStringExtra(Intent.EXTRA_TEXT), subject = in.getStringExtra(Intent.EXTRA_SUBJECT);
+                  if (text == null && in.getCharSequenceExtra(Intent.EXTRA_TEXT) != null) text = in.getCharSequenceExtra(Intent.EXTRA_TEXT).toString();
+                  List<Uri> imgs = new ArrayList<>();
+                  if (Intent.ACTION_SEND.equals(in.getAction())) {
+                      Uri u = in.getParcelableExtra(Intent.EXTRA_STREAM);
+                      if (u != null) imgs.add(u);
+                  } else if (Intent.ACTION_SEND_MULTIPLE.equals(in.getAction())) {
+                      ArrayList<Uri> us = in.getParcelableArrayListExtra(Intent.EXTRA_STREAM);
+                      if (us != null) imgs.addAll(us);
+                  }
+                  if (imgs.isEmpty() && in.getClipData() != null && in.getType() != null && in.getType().startsWith("image/"))
+                      for (int i = 0; i < in.getClipData().getItemCount(); i++) if (in.getClipData().getItemAt(i).getUri() != null) imgs.add(in.getClipData().getItemAt(i).getUri());
+                  try {
+                      boolean ok = save(this, text == null ? "" : text.trim(), subject == null ? "" : subject.trim(), imgs);
+                      Toast.makeText(this, ok ? "Pano'ya eklendi" : "Eklenemedi: önce Notlarım'ı açıp dosya izni ver", Toast.LENGTH_SHORT).show();
+                  } catch (Throwable e) {
+                      Toast.makeText(this, "Eklenemedi: " + e.getMessage(), Toast.LENGTH_LONG).show();
+                  }
+                  finish();
+                  overridePendingTransition(0, 0);
+              }
+
+              static String yaml(String s) { return JSONObject.quote(s.replace("\n", " ")); }
+
+              static boolean save(Context ctx, String text, String subject, List<Uri> imgs) throws Exception {
+                  final Context app = ctx.getApplicationContext();
+                  File root = Store.root(app), dir = new File(root, "Pano");
+                  Matcher um = URL.matcher(text);
+                  final String url = um.find() ? um.group().replaceAll("[.,;:!?]+$", "") : null;
+                  // başlık: paylaşılan konu (sayfa başlığı); metin yalnızca bağlantıysa konu başlık olur
+                  String title = subject;
+                  if (title.isEmpty() && url != null && !text.equals(url)) {
+                      String before = text.substring(0, text.indexOf(url)).trim();
+                      if (!before.isEmpty() && before.length() < 120 && !before.contains("\n")) { title = before.replaceAll("[\\s:–-]+$", ""); text = text.substring(text.indexOf(url)).trim(); }
+                  }
+                  if (title.equals(url)) title = "";
+                  // fotoğrafları kopyala
+                  List<String> embeds = new ArrayList<>();
+                  List<File> files = new ArrayList<>();
+                  for (Uri u : imgs) {
+                      String id = Long.toString(System.currentTimeMillis(), 36) + embeds.size() + ".jpg";
+                      File img = new File(new File(root, "ekler"), id);
+                      img.getParentFile().mkdirs();
+                      try (InputStream is = ctx.getContentResolver().openInputStream(u); OutputStream os = new FileOutputStream(img)) {
+                          byte[] buf = new byte[65536]; int n;
+                          while ((n = is.read(buf)) > 0) os.write(buf, 0, n);
+                      } catch (Exception e) { continue; }
+                      embeds.add("![[ekler/" + id + "]]"); files.add(img);
+                  }
+                  if (text.isEmpty() && embeds.isEmpty()) return false;
+                  String ts = new SimpleDateFormat("yyyy-MM-dd'T'HH:mm", Locale.US).format(new Date());
+                  StringBuilder sb = new StringBuilder("---\n");
+                  if (!title.isEmpty()) sb.append("title: ").append(yaml(title)).append('\n');
+                  sb.append("created: ").append(ts).append('\n').append("---\n");
+                  sb.append(text).append('\n');
+                  if (!embeds.isEmpty()) { sb.append('\n'); for (String e : embeds) sb.append(e).append('\n'); }
+                  String fname = !title.isEmpty() ? Store.safe(title) : !text.isEmpty() && url == null ? Store.safe(text.split("\n")[0]) : "Paylaşılan " + new SimpleDateFormat("yyyy-MM-dd HHmm", Locale.US).format(new Date());
+                  final File note = Store.unique(dir, fname);
+                  if (!Store.write(note, sb.toString())) return false;
+                  Store.updateAll(app);
+                  // bağlantı önizlemesi (arka planda)
+                  if (url != null) new Thread(() -> {
+                      JSONObject lp = LinkPreview.fetch(app, url);
+                      if (lp == null) return;
+                      synchronized (ShareActivity.class) {
+                          try {
+                              String cur = Store.read(note);
+                              int e = cur.indexOf("\n---", 4);
+                              if (!cur.startsWith("---\n") || e < 0) return;
+                              cur = cur.substring(0, e) + "\nlinks: " + new JSONArray().put(lp).toString() + cur.substring(e);
+                              Store.write(note, cur);
+                              Store.updateAll(app);
+                          } catch (Exception x) { }
+                      }
+                  }).start();
+                  // fotoğraflardaki yazıyı gizlice oku
+                  for (int i = 0; i < files.size(); i++) {
+                      final String emb = embeds.get(i);
+                      try {
+                          BitmapFactory.Options op = new BitmapFactory.Options(); op.inSampleSize = 2;
+                          Bitmap bm = BitmapFactory.decodeFile(files.get(i).getAbsolutePath(), op);
+                          if (bm == null) continue;
+                          TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS).process(InputImage.fromBitmap(bm, 0)).addOnSuccessListener(t -> {
+                              String txt = t.getText() == null ? "" : t.getText().replace("%%", "%").replaceAll("\\s+", " ").trim();
+                              if (txt.isEmpty()) return;
+                              synchronized (ShareActivity.class) {
+                                  String cur = Store.read(note);
+                                  Store.write(note, cur.replace(emb + "\n", emb + " %%ocr: " + txt + "%%\n"));
+                              }
+                              Store.updateAll(app);
+                          });
+                      } catch (Throwable e) { }
+                  }
+                  return true;
               }
           }
           EOF_NOTLARIM
@@ -1831,8 +2113,8 @@ jobs:
           <?xml version="1.0" encoding="utf-8"?>
           <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android" android:layout_width="match_parent" android:layout_height="wrap_content"
               android:orientation="horizontal" android:gravity="center_vertical">
-            <TextView android:id="@+id/k_chk" android:layout_width="40dp" android:layout_height="40dp" android:gravity="center" android:text="○"
-                android:textColor="#B69CFF" android:textSize="19sp"/>
+            <TextView android:id="@+id/k_chk" android:layout_width="54dp" android:layout_height="50dp" android:gravity="center" android:text="◯"
+                android:textColor="#B69CFF" android:textSize="28sp"/>
             <TextView android:id="@+id/k_text" android:layout_width="0dp" android:layout_weight="1" android:layout_height="wrap_content"
                 android:paddingTop="7dp" android:paddingBottom="7dp" android:textColor="#E9E4F5" android:textSize="14sp" android:maxLines="2" android:ellipsize="end"/>
           </LinearLayout>
