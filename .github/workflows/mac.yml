@@ -1,0 +1,597 @@
+name: Mac
+on:
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Projeyi hazirla
+        run: |
+          mkdir -p mac/web
+          cd mac
+          cat > "main.js" <<'EOF_NOTLARIM'
+          // Notlarım — Mac masaüstü uygulaması (Electron). Notlar telefondakiyle aynı md klasöründe durur.
+          'use strict';
+          const { app, BrowserWindow, protocol, net, ipcMain, dialog, shell, Notification, globalShortcut, Tray, Menu, nativeImage, screen } = require('electron');
+          const path = require('path'), fs = require('fs'), os = require('os'), { pathToFileURL } = require('url');
+          const S = require('./store');
+
+          protocol.registerSchemesAsPrivileged([{ scheme: 'app', privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true, stream: true } }]);
+          if (!app.requestSingleInstanceLock()) app.quit();
+
+          const CFG = () => path.join(app.getPath('userData'), 'ayarlar.json');
+          let cfg = {};
+          function loadCfg() { try { cfg = JSON.parse(fs.readFileSync(CFG(), 'utf8')); } catch (e) { cfg = {}; } }
+          function saveCfg() { try { fs.mkdirSync(path.dirname(CFG()), { recursive: true }); fs.writeFileSync(CFG(), JSON.stringify(cfg, null, 1)); } catch (e) { } }
+          const root = () => cfg.root || path.join(os.homedir(), 'Notlarım');
+
+          let win = null, quick = null, tray = null, quitting = false;
+          const KEYS = [['Alt+Space', '⌥ Boşluk'], ['Control+Space', '⌃ Boşluk'], ['Command+Shift+Space', '⌘⇧ Boşluk'], ['Alt+Command+N', '⌥⌘ N'], ['Control+Alt+N', '⌃⌥ N']];
+          const hotkey = () => cfg.hotkey || 'Alt+Space';
+
+          function mainWin(hash) {
+            if (win && !win.isDestroyed()) {
+              if (hash) win.webContents.executeJavaScript('location.hash=' + JSON.stringify(hash)).catch(() => { });
+              win.show(); win.focus(); return win;
+            }
+            win = new BrowserWindow({
+              width: cfg.w || 1200, height: cfg.h || 820, minWidth: 380, minHeight: 500, title: 'Notlarım', show: false,
+              titleBarStyle: 'default', backgroundColor: '#f4f1fb',
+              webPreferences: { preload: path.join(__dirname, 'preload.js'), sandbox: false, contextIsolation: true, spellcheck: true }
+            });
+            win.loadURL('app://local/index.html' + (hash ? '#' + hash : ''));
+            win.once('ready-to-show', () => win.show());
+            win.webContents.setWindowOpenHandler(({ url }) => { if (!url.startsWith('app://')) shell.openExternal(url); return { action: 'deny' }; });
+            win.webContents.on('will-navigate', (e, url) => { if (!url.startsWith('app://')) { e.preventDefault(); shell.openExternal(url); } });
+            win.on('close', e => { if (!quitting) { e.preventDefault(); const [w, h] = win.getSize(); cfg.w = w; cfg.h = h; saveCfg(); win.hide(); } });
+            return win;
+          }
+
+          /* ---- hızlı giriş penceresi ---- */
+          function quickWin() {
+            if (quick && !quick.isDestroyed()) return quick;
+            quick = new BrowserWindow({
+              width: 640, height: 196, show: false, frame: false, resizable: false, movable: true, alwaysOnTop: true, skipTaskbar: true,
+              fullscreenable: false, minimizable: false, maximizable: false, transparent: true, hasShadow: true, vibrancy: 'hud', visualEffectState: 'active',
+              webPreferences: { preload: path.join(__dirname, 'preload-quick.js'), sandbox: false, contextIsolation: true }
+            });
+            quick.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
+            quick.loadURL('app://local/quick.html');
+            quick.on('blur', () => { if (quick && quick.isVisible()) quick.hide(); });
+            return quick;
+          }
+          function showQuick(mode) {
+            const q = quickWin();
+            const d = screen.getDisplayNearestPoint(screen.getCursorScreenPoint()).workArea;
+            q.setPosition(Math.round(d.x + (d.width - 640) / 2), Math.round(d.y + d.height * 0.22));
+            const go = () => { q.webContents.send('open', { mode: mode || 'oto' }); q.show(); q.focus(); };
+            if (q.webContents.isLoading()) q.webContents.once('did-finish-load', go); else go();
+          }
+          function registerKey() {
+            globalShortcut.unregisterAll();
+            let ok = false; try { ok = globalShortcut.register(hotkey(), () => { if (quick && quick.isVisible()) quick.hide(); else showQuick(); }); } catch (e) { }
+            if (!ok) new Notification({ title: 'Notlarım', body: 'Kısayol (' + hotkey() + ') başka bir uygulamada kullanılıyor. Menü çubuğundaki ✎ simgesinden başka kısayol seç.' }).show();
+            buildTray();
+          }
+
+          /* ---- menü çubuğu ---- */
+          function buildTray() {
+            if (!tray) { tray = new Tray(nativeImage.createEmpty()); tray.setTitle('✎'); tray.setToolTip('Notlarım'); }
+            const lbl = (KEYS.find(k => k[0] === hotkey()) || [0, hotkey()])[1];
+            const login = app.getLoginItemSettings().openAtLogin;
+            tray.setContextMenu(Menu.buildFromTemplate([
+              { label: 'Hızlı giriş (otomatik)   ' + lbl, click: () => showQuick('oto') },
+              { label: 'Pano notu', click: () => showQuick('not') },
+              { label: 'Yeni görev', click: () => showQuick('gorev') },
+              { label: 'Günlüğe yaz', click: () => showQuick('gunluk') },
+              { label: "Defter'e yaz", click: () => showQuick('defter') },
+              { type: 'separator' },
+              { label: "Notlarım'ı aç", click: () => mainWin() },
+              { label: 'Görevler', click: () => mainWin('gorevler') },
+              { label: 'Sayaçlar', click: () => mainWin('sayaclar') },
+              { type: 'separator' },
+              { label: 'Hızlı giriş kısayolu', submenu: KEYS.map(([k, l]) => ({ label: l, type: 'radio', checked: k === hotkey(), click: () => { cfg.hotkey = k; saveCfg(); registerKey(); } })) },
+              { label: "Mac açılınca başlat", type: 'checkbox', checked: login, click: m => { app.setLoginItemSettings({ openAtLogin: m.checked, openAsHidden: true }); } },
+              { label: "Klasörü Finder'da göster", click: () => shell.openPath(root()) },
+              { type: 'separator' },
+              { label: 'Çıkış', click: () => { quitting = true; app.quit(); } }
+            ]));
+          }
+
+          /* ---- hatırlatıcılar: dakikada bir bakar ---- */
+          let lastRem = Date.now() - 60000;
+          function remTick() {
+            const now = Date.now();
+            try {
+              for (const it of S.reminders(root())) if (it.at > lastRem && it.at <= now + 15000) {
+                const n = new Notification({ title: it.title, body: it.body });
+                n.on('click', () => mainWin('gorevler')); n.show();
+              }
+            } catch (e) { }
+            lastRem = now + 15000;
+          }
+
+          /* ---- bağlantı önizlemesi ---- */
+          function ent(s) { return s == null ? s : s.replace(/&amp;/g, '&').replace(/&quot;/g, '"').replace(/&#39;|&apos;/g, "'").replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&nbsp;/g, ' ').replace(/&#(x?)([0-9a-f]+);/gi, (_, x, n) => { try { return String.fromCodePoint(parseInt(n, x ? 16 : 10)); } catch (e) { return ''; } }).replace(/\s+/g, ' ').trim(); }
+          function meta(html, ...keys) {
+            for (const k of keys) {
+              const re = new RegExp('<meta[^>]+(?:property|name)\\s*=\\s*["\']' + k.replace(/[.:]/g, '\\$&') + '["\'][^>]*>', 'ig'); let m;
+              while ((m = re.exec(html))) { const c = m[0].match(/content\s*=\s*("([^"]*)"|'([^']*)')/i); const v = c && (c[2] != null ? c[2] : c[3]); if (v && v.trim()) return ent(v); }
+            }
+            return null;
+          }
+          const UA = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 14_0) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Safari/537.36';
+          async function linkPreview(url) {
+            try {
+              const r = await net.fetch(url, { headers: { 'User-Agent': UA, 'Accept-Language': 'tr-TR,tr;q=0.9,en;q=0.8' } });
+              const ct = (r.headers.get('content-type') || '').toLowerCase(), host = new URL(r.url).hostname.replace(/^www\./, '');
+              const saveImg = async (iu) => {
+                try {
+                  const ir = await net.fetch(iu, { headers: { 'User-Agent': UA } }); const ict = (ir.headers.get('content-type') || 'image/jpeg').toLowerCase(); if (!ict.startsWith('image/')) return null;
+                  const buf = Buffer.from(await ir.arrayBuffer()); if (buf.length < 200 || buf.length > 4 << 20) return null;
+                  const ext = ict.includes('png') ? 'png' : ict.includes('webp') ? 'webp' : ict.includes('gif') ? 'gif' : 'jpg';
+                  let h = 0; for (const ch of url) h = (h * 31 + ch.charCodeAt(0)) | 0;
+                  const name = 'lp_' + (h >>> 0).toString(16) + '.' + ext; fs.mkdirSync(path.join(root(), 'ekler'), { recursive: true }); fs.writeFileSync(path.join(root(), 'ekler', name), buf); return 'ekler/' + name;
+                } catch (e) { return null; }
+              };
+              if (ct.startsWith('image/')) { const i = await saveImg(url); return { u: url, t: url.replace(/^.*\//, ''), s: host, i: i || '' }; }
+              if (ct && !ct.includes('html')) return null;
+              const html = (await r.text()).slice(0, 600000);
+              let t = meta(html, 'og:title', 'twitter:title'); if (!t) { const m = html.match(/<title[^>]*>([\s\S]*?)<\/title>/i); if (m) t = ent(m[1]); }
+              const s = meta(html, 'og:site_name', 'application-name'), im = meta(html, 'og:image:secure_url', 'og:image', 'twitter:image', 'twitter:image:src');
+              if (!t && !im) return null;
+              const o = { u: url, t: (t || '').slice(0, 200), s: s || host };
+              if (im) { const i = await saveImg(new URL(im, r.url).toString()); if (i) o.i = i; }
+              return o;
+            } catch (e) { return null; }
+          }
+
+          /* ---- köprü (preload'dan) ---- */
+          ipcMain.on('cfg-get', (e, k) => { e.returnValue = cfg[k] == null ? null : cfg[k]; });
+          ipcMain.on('cfg-set', (e, k, v) => { cfg[k] = v; saveCfg(); e.returnValue = true; });
+          ipcMain.on('pick-folder', e => {
+            const r = dialog.showOpenDialogSync(BrowserWindow.fromWebContents(e.sender), { title: 'Notlarım klasörünü seç', defaultPath: root(), properties: ['openDirectory', 'createDirectory'] });
+            e.returnValue = r && r[0] ? r[0] : null;
+          });
+          ipcMain.on('notify', (e, t, b) => { new Notification({ title: t || 'Notlarım', body: b || '' }).show(); });
+          ipcMain.on('rs', () => { });
+          ipcMain.handle('lp', (e, u) => linkPreview(u));
+          let qidx = null;
+          ipcMain.handle('quick-route', (e, text) => { try { if (!qidx) qidx = S.index(root()); return S.route(root(), text, qidx); } catch (x) { return null; } });
+          ipcMain.handle('quick-save', (e, mode, text) => {
+            cfg.qmode = mode; saveCfg();
+            const r = mode === 'oto' ? S.smartAdd(root(), text, qidx || S.index(root())) : S.add(root(), mode, text); qidx = null;
+            if (r.ok && win && !win.isDestroyed()) win.webContents.executeJavaScript("window.dispatchEvent(new Event('androidresume'))").catch(() => { });
+            return r;
+          });
+          ipcMain.handle('quick-info', () => { qidx = S.index(root()); return { titles: qidx.pano, projects: qidx.projects, pages: qidx.defter.map(d => d.title) }; });
+          ipcMain.on('quick-hide', () => { if (quick) quick.hide(); });
+          ipcMain.on('quick-open-app', () => { if (quick) quick.hide(); mainWin(); });
+
+          app.on('second-instance', () => mainWin());
+          app.on('activate', () => mainWin());
+          app.on('before-quit', () => { quitting = true; });
+          app.on('will-quit', () => globalShortcut.unregisterAll());
+          app.on('window-all-closed', e => { /* menü çubuğunda çalışmaya devam */ });
+
+          app.whenReady().then(() => {
+            loadCfg();
+            protocol.handle('app', req => {
+              const u = new URL(req.url); const p = decodeURIComponent(u.pathname);
+              if (p.startsWith('/ekler/')) return net.fetch(pathToFileURL(path.join(root(), 'ekler', p.slice(7))).toString());
+              const f = path.join(__dirname, 'web', p === '/' ? 'index.html' : p.slice(1));
+              if (!f.startsWith(path.join(__dirname, 'web'))) return new Response('yok', { status: 404 });
+              return net.fetch(pathToFileURL(f).toString());
+            });
+            Menu.setApplicationMenu(Menu.buildFromTemplate([
+              { role: 'appMenu' }, { role: 'fileMenu' }, { role: 'editMenu' },
+              { label: 'Görünüm', submenu: [{ role: 'reload', label: 'Yenile' }, { role: 'toggleDevTools', label: 'Geliştirici araçları' }, { type: 'separator' }, { role: 'togglefullscreen', label: 'Tam ekran' }] },
+              { role: 'windowMenu' }
+            ]));
+            if (cfg.firstRun !== false) { try { app.setLoginItemSettings({ openAtLogin: true, openAsHidden: true }); } catch (e) { } cfg.firstRun = false; saveCfg(); }
+            registerKey();
+            quickWin();
+            const hidden = app.getLoginItemSettings().wasOpenedAsHidden;
+            if (!hidden) mainWin();
+            setInterval(remTick, 30000); remTick();
+          });
+          EOF_NOTLARIM
+          cat > "preload.js" <<'EOF_NOTLARIM'
+          // Ana pencere: runtime.js'in beklediği AndroidFS köprüsünü Mac dosya sistemiyle sağlar.
+          'use strict';
+          const { contextBridge, ipcRenderer, webFrame } = require('electron');
+          const fs = require('fs'), path = require('path'), os = require('os');
+
+          function st(p) { try { return fs.statSync(p); } catch (e) { return null; } }
+          const z = ipcRenderer.sendSync('cfg-get', 'zoom'); if (z) webFrame.setZoomFactor(z / 100);
+
+          contextBridge.exposeInMainWorld('AndroidFS', {
+            home: () => os.homedir(),
+            pickFolder: () => ipcRenderer.sendSync('pick-folder'),
+            setRoot: p => { ipcRenderer.sendSync('cfg-set', 'root', p); },
+            hasAccess: () => true,
+            requestAccess: () => { },
+            readText: p => { try { return fs.readFileSync(p, 'utf8'); } catch (e) { return null; } },
+            readBase64: p => { try { return fs.readFileSync(p).toString('base64'); } catch (e) { return null; } },
+            writeText: (p, t) => { try { fs.mkdirSync(path.dirname(p), { recursive: true }); fs.writeFileSync(p, t, 'utf8'); return fs.statSync(p).mtimeMs; } catch (e) { return -1; } },
+            writeBase64: (p, b) => { try { fs.mkdirSync(path.dirname(p), { recursive: true }); fs.writeFileSync(p, Buffer.from(b, 'base64')); return fs.statSync(p).mtimeMs; } catch (e) { return -1; } },
+            mkdirs: p => { try { fs.mkdirSync(p, { recursive: true }); return true; } catch (e) { return false; } },
+            remove: p => { try { fs.rmSync(p, { recursive: true, force: true }); return true; } catch (e) { return false; } },
+            stat: p => { const s = st(p); return s ? JSON.stringify({ dir: s.isDirectory(), size: s.size, mtime: Math.round(s.mtimeMs) }) : null; },
+            list: p => {
+              let names; try { names = fs.readdirSync(p, { withFileTypes: true }); } catch (e) { return null; }
+              return JSON.stringify(names.filter(d => !d.name.startsWith('.DS_Store')).map(d => { const s = st(path.join(p, d.name)); return { name: d.name, dir: d.isDirectory(), mtime: s ? Math.round(s.mtimeMs) : 0 }; }));
+            },
+            notify: (t, b) => ipcRenderer.send('notify', t, b),
+            linkPreview: (u, id) => { ipcRenderer.invoke('lp', u).then(o => webFrame.executeJavaScript('window.__linkDone(' + JSON.stringify(id) + ',' + JSON.stringify(o || null) + ')')).catch(() => webFrame.executeJavaScript('window.__linkDone(' + JSON.stringify(id) + ',null)')); },
+            openUrl: u => { window.open(u, '_blank'); },
+            setZoom: v => { webFrame.setZoomFactor(v / 100); ipcRenderer.sendSync('cfg-set', 'zoom', v); },
+            getZoom: () => ipcRenderer.sendSync('cfg-get', 'zoom') || 100,
+            reschedule: () => ipcRenderer.send('rs')
+          });
+          contextBridge.exposeInMainWorld('NotlarimMac', { v: 1 });
+          EOF_NOTLARIM
+          cat > "preload-quick.js" <<'EOF_NOTLARIM'
+          'use strict';
+          const { contextBridge, ipcRenderer } = require('electron');
+          contextBridge.exposeInMainWorld('NQ', {
+            save: (mode, text) => ipcRenderer.invoke('quick-save', mode, text),
+            info: () => ipcRenderer.invoke('quick-info'),
+            route: t => ipcRenderer.invoke('quick-route', t),
+            hide: () => ipcRenderer.send('quick-hide'),
+            openApp: () => ipcRenderer.send('quick-open-app'),
+            onOpen: f => ipcRenderer.on('open', (e, d) => f(d))
+          });
+          EOF_NOTLARIM
+          cat > "store.js" <<'EOF_NOTLARIM'
+          // Notlarım (Mac) — hızlı giriş ve hatırlatıcılar için klasör işlemleri. Android'deki Store.java ile aynı biçim.
+          'use strict';
+          const fs = require('fs'), path = require('path');
+
+          const p2 = n => String(n).padStart(2, '0');
+          const ymd = d => d.getFullYear() + '-' + p2(d.getMonth() + 1) + '-' + p2(d.getDate());
+          const today = () => ymd(new Date());
+          const day = add => { const d = new Date(); d.setDate(d.getDate() + add); return ymd(d); };
+          const low = s => s.toLocaleLowerCase('tr');
+
+          function read(f) { try { return fs.readFileSync(f, 'utf8'); } catch (e) { return ''; } }
+          function write(f, t) { try { fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, t, 'utf8'); return true; } catch (e) { return false; } }
+          function safe(s) { let t = String(s).replace(/[\\/:*?"<>|#^\[\]\r\n\t]/g, ' ').replace(/\s+/g, ' ').trim(); if (t.length > 50) t = t.slice(0, 50).trim(); return t || 'Not'; }
+          function unique(dir, name) { let f = path.join(dir, name + '.md'), n = 2; while (fs.existsSync(f)) f = path.join(dir, name + ' ' + (n++) + '.md'); return f; }
+          function stripFm(t) { if (/^---\r?\n/.test(t)) { const e = t.indexOf('\n---', 4); if (e > 0) { const nl = t.indexOf('\n', e + 4); return nl > 0 ? t.slice(nl + 1) : ''; } } return t; }
+          function fmTitle(t) { if (!t.startsWith('---')) return null; const m = t.slice(0, 600).match(/^title:\s*"?(.*?)"?\s*$/m); return m ? m[1] : null; }
+          function stamp() { const d = new Date(); return ymd(d) + ' ' + p2(d.getHours()) + p2(d.getMinutes()); }
+
+          /* ---- Pano ---- */
+          function addNote(root, text) {
+            const t = String(text).trim();
+            if (!t) return { ok: false };
+            if (t.startsWith('@') && t.length > 1) return addToTitled(root, t.slice(1));
+            return { ok: write(unique(path.join(root, 'Pano'), safe(t.split('\n')[0])), t + '\n'), msg: "Pano'ya eklendi" };
+          }
+          function addToTitled(root, s) {
+            const dir = path.join(root, 'Pano'); let best = null, bestT = null; const ls = low(s);
+            let names = []; try { names = fs.readdirSync(dir); } catch (e) { }
+            for (const n of names) {
+              if (!n.endsWith('.md')) continue;
+              const ft = fmTitle(read(path.join(dir, n)));
+              if (!ft || !ft.trim()) continue;
+              const lt = low(ft.trim());
+              if (ls.startsWith(lt) && (ls.length === lt.length || /\s/.test(ls[lt.length])) && (!bestT || lt.length > bestT.length)) { best = path.join(dir, n); bestT = ft.trim(); }
+            }
+            if (best) {
+              let rest = s.slice(bestT.length).replace(/^\s*[:：\-–]\s*/, '').trim();
+              if (/^\s*- \[[ x]\] /m.test(read(best)) && rest && !/^\s*-/.test(rest)) rest = rest.split(/\s*[,\n]\s*/).filter(Boolean).map(x => '- [ ] ' + x).join('\n');
+              const L = read(best).replace(/\s+$/, '').split('\n'); let k = L.length;
+              while (k > 0 && (!L[k - 1].trim() || L[k - 1].trim().startsWith('![['))) k--;
+              let out = L.slice(0, k).join('\n') + '\n' + (rest ? rest + '\n' : '');
+              const tail = L.slice(k).filter(x => x.trim()); if (tail.length) out += '\n' + tail.join('\n') + '\n';
+              return { ok: write(best, out), msg: '“' + bestT + '” notuna eklendi' };
+            }
+            const m = s.trim().match(/^(\S+)\s*([\s\S]*)$/); const title = m[1], rest = m[2] || '';
+            return { ok: write(unique(dir, safe(title)), '---\ntitle: ' + title + '\n---\n' + rest + '\n'), msg: '“' + title + '” notu oluşturuldu' };
+          }
+
+          /* ---- Günlük, Defter ---- */
+          function addJournal(root, text) { return { ok: write(unique(path.join(root, 'Günlük'), stamp()), String(text).trim() + '\n'), msg: "Günlük'e eklendi" }; }
+          function addDefter(root, text) {
+            const f = path.join(root, 'Defter', 'Günler', today() + '.md'); let cur = read(f);
+            if (cur && !cur.endsWith('\n')) cur += '\n';
+            for (const l of String(text).trim().split('\n')) if (l.trim()) cur += '- ' + l.trim() + '\n';
+            return { ok: write(f, cur), msg: "Defter'e eklendi (bugünün sayfası)" };
+          }
+
+          /* ---- Görevler: doğal dil ---- */
+          const WD = ['pazar', 'pazartesi', 'salı', 'çarşamba', 'perşembe', 'cuma', 'cumartesi'];
+          const AY = ['ocak', 'şubat', 'mart', 'nisan', 'mayıs', 'haziran', 'temmuz', 'ağustos', 'eylül', 'ekim', 'kasım', 'aralık'];
+          function parseTask(text) {
+            let t = ' ' + String(text).trim().replace(/\n/g, ' ') + ' ', date = null, time = null, proj = null; const lt = () => low(t);
+            const cut = (i, len) => { t = t.slice(0, i) + ' ' + t.slice(i + len); };
+            let m;
+            if ((m = / bugün /i.exec(lt()))) { date = today(); cut(m.index, m[0].length); }
+            else if ((m = / yarın /i.exec(lt()))) { date = day(1); cut(m.index, m[0].length); }
+            else if ((m = / öbür gün /i.exec(lt()))) { date = day(2); cut(m.index, m[0].length); }
+            else if ((m = new RegExp(' (\\d{1,2}) (' + AY.join('|') + ')(?: (\\d{4}))? ').exec(lt()))) {
+              const d = new Date(m[3] ? +m[3] : new Date().getFullYear(), AY.indexOf(m[2]), +m[1]); if (!m[3] && ymd(d) < today()) d.setFullYear(d.getFullYear() + 1);
+              date = ymd(d); cut(m.index, m[0].length);
+            } else if ((m = new RegExp(' (' + WD.join('|') + ')(?:[ıiuü]?(?:n[ae])?|ya|ye)? ').exec(lt()))) {
+              const w = WD.indexOf(m[1]); const d = new Date(); do d.setDate(d.getDate() + 1); while (d.getDay() !== w); date = ymd(d); cut(m.index, m[0].length);
+            }
+            if ((m = /\s(?:saat\s+)?(\d{1,2})[:.](\d{2})(?:'?[dt][ae])?\s/i.exec(t))) { time = p2(+m[1]) + ':' + m[2]; cut(m.index, m[0].length); }
+            else if ((m = /\s(?:saat\s+)?(\d{1,2})'?[dt][ae]\s/i.exec(t))) { let h = +m[1]; if (h >= 1 && h < 7) h += 12; time = p2(h) + ':00'; cut(m.index, m[0].length); }
+            if ((m = /\s#([\p{L}\p{N}_-]+)\s/u.exec(t))) { proj = m[1]; cut(m.index, m[0].length); }
+            if (time && !date) { const n = new Date(), [h, mi] = time.split(':').map(Number); date = (h * 60 + mi) <= n.getHours() * 60 + n.getMinutes() ? day(1) : today(); }
+            return { title: t.replace(/\s+/g, ' ').trim(), date, time, proj };
+          }
+          function addTask(root, text) {
+            const r = parseTask(text); if (!r.title) return { ok: false };
+            const dir = path.join(root, 'Görevler');
+            let file = 'Gelen Kutusu';
+            if (r.proj) { let names = []; try { names = fs.readdirSync(dir); } catch (e) { } const hit = names.find(n => n.endsWith('.md') && low(n.slice(0, -3)).replace(/\s+/g, '') === low(r.proj)); file = hit ? hit.slice(0, -3) : r.proj; }
+            const line = '- [ ] ' + r.title + (r.date ? ' 📅 ' + r.date : '') + (r.time ? ' ⏰ ' + r.time : '') + ' ➕ ' + today();
+            const f = path.join(dir, file + '.md'); let cur = read(f);
+            if (!cur) cur = '# ' + file + '\n\n'; if (!cur.endsWith('\n')) cur += '\n';
+            const when = r.date ? (r.date === today() ? 'bugün' : r.date === day(1) ? 'yarın' : r.date) + (r.time ? ' ' + r.time : '') : '';
+            return { ok: write(f, cur + line + '\n'), msg: 'Görev eklendi' + (when ? ' · ' + when : '') + (file !== 'Gelen Kutusu' ? ' · #' + file : '') };
+          }
+
+          function add(root, mode, text) {
+            if (!String(text || '').trim()) return { ok: false, msg: 'Boş' };
+            return mode === 'gorev' ? addTask(root, text) : mode === 'gunluk' ? addJournal(root, text) : mode === 'defter' ? addDefter(root, text) : addNote(root, text);
+          }
+
+          /* ---- hatırlatıcılar ---- */
+          function cleanTask(l) {
+            return l.replace(/^\s*[-*] \[.\] /, '').replace(/(📅|⏰|✅|➕)\s*\S+/gu, '').replace(/🔁\s*[^📅⏰✅➕🔺⏫🔼🔽#^]*/gu, '').replace(/[🔺⏫🔼🔽]/gu, '').replace(/\s\^[\w-]+\s*$/, '').replace(/\s+/g, ' ').trim();
+          }
+          function at(date, h, m) { const [y, mo, d] = date.split('-').map(Number); return new Date(y, mo - 1, d, h, m, 0, 0).getTime(); }
+          function counters(root) {
+            const out = [], t = new Date(); t.setHours(0, 0, 0, 0);
+            for (const l of read(path.join(root, 'Görevler', 'Sayaçlar.md')).split('\n')) {
+              const m = l.match(/^\s*- \[sayaç:([^\]]+)\] (.*)$/); if (!m) continue;
+              const k = low(m[1].trim()), r = m[2], dm = r.match(/📅\s*(\d{4}-\d{2}-\d{2})/u); if (!dm) continue;
+              const kind = k === 'yıldönümü' ? 'yearly' : k === 'doğum günü' ? 'birthday' : k === 'gün sayacı' ? 'since' : 'countdown';
+              const title = r.replace(/(📅|🎨)\s*\S+/gu, '').replace('📌', '').replace(/\s\^[\w-]+\s*$/, '').replace(/\s+/g, ' ').trim();
+              const [y, mo, d] = dm[1].split('-').map(Number), d0 = new Date(y, mo - 1, d);
+              if (kind === 'since') continue;
+              if (kind === 'countdown') { if (d0 >= t) out.push({ title, next: dm[1], what: '' }); continue; }
+              const ann = yy => new Date(yy, d0.getMonth(), Math.min(d0.getDate(), new Date(yy, d0.getMonth() + 1, 0).getDate()));
+              let yy = t.getFullYear(), nx = ann(yy); if (nx < t) nx = ann(++yy);
+              const age = yy - d0.getFullYear();
+              out.push({ title, next: ymd(nx), what: age <= 0 ? 'ilk kez' : kind === 'birthday' ? age + ' yaşına giriyor' : age + '. yıl dönümü' });
+            }
+            return out;
+          }
+          function reminders(root) {
+            const out = [], dir = path.join(root, 'Görevler'); let names = []; try { names = fs.readdirSync(dir); } catch (e) { }
+            for (const n of names) {
+              if (!n.endsWith('.md') || n === 'Sayaçlar.md') continue;
+              for (const l of read(path.join(dir, n)).split('\n')) {
+                if (!/^\s*[-*] \[ \] /.test(l)) continue;
+                const dm = l.match(/📅\s*(\d{4}-\d{2}-\d{2})/u), tm = l.match(/⏰\s*(\d{1,2}):(\d{2})/u); if (!dm || !tm) continue;
+                out.push({ at: at(dm[1], +tm[1], +tm[2]), title: '⏰ ' + p2(+tm[1]) + ':' + tm[2] + ' · Görev', body: cleanTask(l) });
+              }
+            }
+            for (const c of counters(root)) {
+              const body = c.what ? c.title + ' (' + c.what + ')' : c.title, a = at(c.next, 9, 0);
+              out.push({ at: a, title: 'Bugün', body }); out.push({ at: a - 864e5, title: 'Yarın', body });
+            }
+            return out;
+          }
+          function panoTitles(root) {
+            const dir = path.join(root, 'Pano'); let names = []; try { names = fs.readdirSync(dir); } catch (e) { }
+            return names.filter(n => n.endsWith('.md')).map(n => fmTitle(read(path.join(dir, n)))).filter(t => t && t.trim()).map(t => t.trim());
+          }
+          function projects(root) {
+            let names = []; try { names = fs.readdirSync(path.join(root, 'Görevler')); } catch (e) { }
+            return names.filter(n => n.endsWith('.md') && n !== 'Sayaçlar.md').map(n => n.slice(0, -3));
+          }
+
+          /* ---- akıllı yönlendirme ---- */
+          function defterPages(root) {
+            const dir = path.join(root, 'Defter'); let names = []; try { names = fs.readdirSync(dir); } catch (e) { }
+            return names.filter(n => n.endsWith('.md')).map(n => { const f = path.join(dir, n), ft = fmTitle(read(f)); return { title: (ft && ft.trim()) || n.slice(0, -3), file: f }; });
+          }
+          function index(root) { return { pano: panoTitles(root), defter: defterPages(root), projects: projects(root) }; }
+
+          const TASKV = ['al', 'ara', 'öde', 'gönder', 'yolla', 'yaz', 'bak', 'git', 'getir', 'götür', 'hazırla', 'et', 'yap', 'oku', 'izle', 'bitir', 'temizle', 'sor', 'iade', 'ayarla', 'planla', 'bul', 'düzelt', 'yenile', 'kaydol', 'başvur', 'teslim', 'ödeme', 'randevu', 'unutma', 'hatırlat', 'kontrol', 'yıka', 'topla', 'sipariş'];
+          const JOUR = /(?:^|\s)[\p{L}]+(?:[dt][ıiuü]m|[dt][ıiuü]k|yorum|[ıiuü]yorum|mişim|mıştım|miştim|[ıiuü]m\.?)(?=[\s.,!?…]|$)/u;
+          const FEEL = /\b(hissed|mutlu|üzgün|yorgun|sinirli|heyecan|kaygı|endişe|şükür|minnettar|keyif|moral)/i;
+
+          function titleHit(list, text) {
+            const lt = low(text); let best = null;
+            for (const t of list) {
+              const l = low(t); if (l.length < 2) continue;
+              if (lt.startsWith(l) && (lt.length > l.length) && /[\s:,\-–]/.test(lt[l.length]) && (!best || l.length > best.length)) best = t;
+            }
+            return best;
+          }
+
+          /** Metne bakıp nereye gideceğini söyler. {mode, title?, page?, text, label, why} */
+          function route(root, raw, idx) {
+            idx = idx || index(root);
+            let text = String(raw || '').trim(); const L = low(text);
+            if (!text) return { mode: 'not', text, label: '' };
+            // 1) açık önekler
+            const pre = L.match(/^(not|pano|görev|gorev|todo|yapılacak|günlük|gunluk|defter)\s*[:：]\s*/);
+            if (pre) {
+              const k = pre[1], rest = text.slice(pre[0].length);
+              const mode = /^(görev|gorev|todo|yapılacak)$/.test(k) ? 'gorev' : /^(günlük|gunluk)$/.test(k) ? 'gunluk' : k === 'defter' ? 'defter' : 'not';
+              const r = mode === 'not' || mode === 'defter' ? route(root, rest, idx) : null;
+              if (r && r.mode === mode) return r;
+              return describe(root, mode, rest, idx, 'önek');
+            }
+            // 2) @başlık → Pano notu
+            if (text.startsWith('@') && text.length > 1) return describe(root, 'not', text, idx, '@başlık');
+            // 3) [[Sayfa]] ya da kart → Defter
+            if (/\[\[[^\]]+\]\]/.test(text) || /\s::\s/.test(text) || /(^|\s)#card\b/i.test(text)) return describe(root, 'defter', text, idx, 'defter işareti');
+            // 4) var olan Pano / Defter başlığıyla başlıyorsa o nota
+            const ph = titleHit(idx.pano, text);
+            if (ph) return describe(root, 'not', '@' + text, idx, 'başlık eşleşti');
+            const dh = titleHit(idx.defter.map(d => d.title), text);
+            if (dh) return describe(root, 'defter', text, idx, 'sayfa eşleşti', dh);
+            // 5) bağlantı → Pano
+            if (/https?:\/\//.test(text)) return describe(root, 'not', text, idx, 'bağlantı');
+            // 6) günlük mü, görev mi?
+            const first = text.split('\n')[0], r = parseTask(first), hasWhen = !!(r.date || r.time);
+            const lastW = low(first).replace(/[.!?…]+$/, '').trim().split(/\s+/).pop() || '';
+            const projHit = r.proj && idx.projects.some(p => low(p).replace(/\s+/g, '') === low(r.proj));
+            const jour = JOUR.test(first) || FEEL.test(first);
+            const future1 = /(?:ac|ec)a(?:ğ|g)ım\b|(?:ac|ec)e(?:ğ|g)im\b|(?:ac|ec)ağım|(?:ec)eğim/i.test(first);
+            if (/^\s*-\s\[\s?\]\s/.test(text) || projHit || (hasWhen && (!jour || future1)) || (!jour && TASKV.includes(lastW) && first.length < 120 && !text.includes('\n')))
+              return describe(root, 'gorev', text.replace(/^\s*-\s\[\s?\]\s/, ''), idx, hasWhen ? 'tarih/saat' : projHit ? 'proje' : 'yapılacak fiili');
+            if (jour && text.length > 12) return describe(root, 'gunluk', text, idx, 'günlük dili');
+            return describe(root, 'not', text, idx, 'varsayılan');
+          }
+          function describe(root, mode, text, idx, why, page) {
+            const o = { mode, text, why };
+            if (mode === 'gorev') {
+              const r = parseTask(text.split('\n')[0]);
+              let proj = 'Gelen Kutusu'; if (r.proj) { const hit = idx.projects.find(p => low(p).replace(/\s+/g, '') === low(r.proj)); proj = hit || r.proj; }
+              const when = r.date ? (r.date === today() ? 'bugün' : r.date === day(1) ? 'yarın' : r.date.split('-').reverse().slice(0, 2).join('.')) + (r.time ? ' ' + r.time : '') : '';
+              o.label = 'Görev · ' + (r.title || '…') + (when ? ' · ' + when : '') + ' · ' + proj; o.proj = proj;
+            } else if (mode === 'gunluk') o.label = 'Günlük · yeni giriş';
+            else if (mode === 'defter') {
+              const pg = page || (text.match(/^\s*\[\[([^\]]+)\]\]/) || [])[1];
+              o.page = pg || null; o.label = 'Defter · ' + (pg ? '“' + pg + '” sayfası' : 'bugünün sayfası');
+            } else {
+              if (text.startsWith('@')) {
+                const s = text.slice(1), ls = low(s); let best = null;
+                for (const t of idx.pano) { const l = low(t); if (ls.startsWith(l) && (ls.length === l.length || /[\s:,\-–]/.test(ls[l.length])) && (!best || l.length > best.length)) best = t; }
+                o.title = best || s.trim().split(/\s+/)[0];
+                o.label = best ? 'Pano · “' + best + '” notuna eklenecek' : 'Pano · yeni not “' + o.title + '”';
+              } else o.label = 'Pano · yeni not';
+            }
+            return o;
+          }
+          function addDefterPage(root, page, text, idx) {
+            const hit = (idx || index(root)).defter.find(d => low(d.title) === low(page));
+            const f = hit ? hit.file : path.join(root, 'Defter', safe(page) + '.md');
+            let body = String(text).replace(new RegExp('^\\s*(\\[\\[)?' + page.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '(\\]\\])?\\s*[:：\\-–]?\\s*', 'i'), '').trim();
+            if (!body) return { ok: false, msg: 'Boş' };
+            let cur = read(f); if (cur && !cur.endsWith('\n')) cur += '\n';
+            for (const l of body.split('\n')) if (l.trim()) cur += '- ' + l.trim().replace(/^[-*]\s+/, '') + '\n';
+            return { ok: write(f, cur), msg: '“' + (hit ? hit.title : page) + '” sayfasına eklendi' };
+          }
+          function smartAdd(root, raw, idx) {
+            idx = idx || index(root);
+            const r = route(root, raw, idx);
+            if (r.mode === 'not') {
+              if (r.text.startsWith('@') || r.why === 'başlık eşleşti') {
+                const t = r.text.startsWith('@') ? r.text : '@' + r.text;
+                const res = addNote(root, t.replace(/^@([^\n]*?)[:：]\s*/, (m, a) => '@' + a + ' '));
+                return { ...res, route: r };
+              }
+              return { ...addNote(root, r.text), route: r };
+            }
+            if (r.mode === 'defter' && r.page) return { ...addDefterPage(root, r.page, r.text, idx), route: r };
+            return { ...add(root, r.mode, r.text), route: r };
+          }
+
+          module.exports = { route, smartAdd, index, addDefterPage,  add, addNote, addTask, addJournal, addDefter, parseTask, reminders, counters, panoTitles, projects, read, write, today };
+          EOF_NOTLARIM
+          cat > "package.json" <<'EOF_NOTLARIM'
+          {
+            "name": "notlarim",
+            "productName": "Notlarım",
+            "version": "1.0.0",
+            "description": "Notlarım — Günlük, Görevler, Pano, Defter, Mandala",
+            "main": "main.js",
+            "author": "Emre",
+            "license": "UNLICENSED",
+            "build": {
+              "appId": "com.emre.notlarim",
+              "productName": "Notlarım",
+              "files": ["main.js", "preload.js", "preload-quick.js", "store.js", "web/**"],
+              "mac": { "category": "public.app-category.productivity", "icon": "icon.png", "identity": null, "target": [{ "target": "dir", "arch": ["universal"] }],
+                "extendInfo": { "LSUIElement": false, "NSUserNotificationAlertStyle": "alert" } }
+            }
+          }
+          EOF_NOTLARIM
+          cat > "web/quick.html" <<'EOF_NOTLARIM'
+          <!DOCTYPE html>
+          <html lang="tr"><head><meta charset="utf-8"><title>Hızlı giriş</title>
+          <style>
+          :root{color-scheme:light dark;--bg:rgba(250,248,255,.92);--fg:#1c1a24;--mut:#6d6680;--acc:#7b5cf0;--chip:rgba(123,92,240,.12);--line:rgba(0,0,0,.1)}
+          @media(prefers-color-scheme:dark){:root{--bg:rgba(32,29,42,.92);--fg:#f1edfa;--mut:#a59fb8;--chip:rgba(160,140,255,.18);--line:rgba(255,255,255,.12)}}
+          html,body{margin:0;height:100%;background:transparent;font:15px/1.4 -apple-system,BlinkMacSystemFont,"SF Pro Text",sans-serif;color:var(--fg);overflow:hidden;-webkit-user-select:none}
+          .box{position:absolute;inset:8px;background:var(--bg);border:1px solid var(--line);border-radius:16px;padding:12px 14px 10px;display:flex;flex-direction:column;gap:8px;-webkit-app-region:drag}
+          .modes{display:flex;gap:6px;align-items:center}
+          .modes button{-webkit-app-region:no-drag;border:0;border-radius:999px;padding:4px 11px;background:transparent;color:var(--mut);font:inherit;font-size:13px;font-weight:600;cursor:pointer}
+          .modes button.on{background:var(--chip);color:var(--acc)}
+          .modes .sp{flex:1}.modes .app{font-weight:500}
+          textarea{-webkit-app-region:no-drag;-webkit-user-select:text;flex:1;resize:none;border:0;outline:0;background:transparent;color:inherit;font:inherit;font-size:18px;line-height:1.35}
+          textarea::placeholder{color:var(--mut)}
+          .foot{display:flex;gap:8px;align-items:center;font-size:12px;color:var(--mut);min-height:18px}
+          .foot b{color:var(--acc);font-weight:600}.foot .r{margin-left:auto}
+          .sug{display:flex;gap:6px;flex-wrap:wrap}.sug button{-webkit-app-region:no-drag;border:1px solid var(--line);background:none;color:inherit;border-radius:999px;padding:1px 9px;font:inherit;font-size:12px;cursor:pointer}
+          .ok{color:#2aa36b!important;font-weight:600}.rt{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:70%}
+          </style></head><body>
+          <div class="box">
+           <div class="modes" id="modes">
+            <button data-m="oto">✦ Otomatik</button><button data-m="not">Not</button><button data-m="gorev">Görev</button><button data-m="gunluk">Günlük</button><button data-m="defter">Defter</button>
+            <span class="sp"></span><button class="app" id="app" title="Notlarım'ı aç">Notlarım ↗</button>
+           </div>
+           <textarea id="t" rows="2" spellcheck="true"></textarea>
+           <div class="foot" id="foot"></div>
+          </div>
+          <script>
+          const M=['oto','not','gorev','gunluk','defter'],PH={oto:"Ne yazarsan yaz — nereye gideceğini ben seçerim",not:"Not yaz… (@başlık ile o nota ekle)",gorev:"Görev: yarın 14:30 diş hekimi #İş",gunluk:"Bugün neler oldu?",defter:"Bugünün Defter sayfasına (her satır bir madde)"};
+          const HINT={oto:"Yazdıkça nereye gideceğini gösterir",not:"Pano'ya",gorev:"yarın · pazartesi · 15 aralık · 14:30 · #proje",gunluk:"Günlük'e yeni giriş",defter:"Defter › bugün"};
+          let mode='oto',rt=null,rq=0,info={titles:[],projects:[]},busy=false;const t=document.getElementById('t'),foot=document.getElementById('foot');
+          function setMode(m){mode=m;document.querySelectorAll('[data-m]').forEach(b=>b.classList.toggle('on',b.dataset.m===m));t.placeholder=PH[m];hint()}
+          function esc(s){return String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'})[c])}
+          async function routeNow(){const v=t.value,my=++rq;if(mode!=='oto'||!v.trim()){rt=null;hint();return}let r=null;try{r=await NQ.route(v)}catch(e){}if(my!==rq)return;rt=r;hint()}
+          function hint(){const v=t.value;let h='<span>'+HINT[mode]+'</span>';
+           if(mode==='oto'&&rt&&v.trim())h='<span class="rt">→ <b>'+esc(rt.label)+'</b></span>';
+           if((mode==='not'||mode==='oto')&&/^@/.test(v.trim())&&!(mode==='oto'&&rt)){const q=v.trim().slice(1).split('\n')[0].toLocaleLowerCase('tr');const ex=info.titles.filter(x=>{const l=x.toLocaleLowerCase('tr');return q.startsWith(l+' ')||q===l});
+            const m=info.titles.filter(x=>x.toLocaleLowerCase('tr').startsWith(q.split(' ')[0])).slice(0,6);
+            h=ex.length?'<span>→ <b>“'+esc(ex.sort((a,b)=>b.length-a.length)[0])+'”</b> notuna eklenecek</span>':'<span>→ yeni not: <b>“'+esc(q.split(' ')[0]||'')+'”</b></span>';
+            if(m.length&&!ex.length)h+='<span class="sug">'+m.map(x=>'<button data-at="'+esc(x)+'">@'+esc(x)+'</button>').join('')+'</span>'}
+           if(mode==='gorev'||(mode==='oto'&&rt&&rt.mode==='gorev')){const mm=v.match(/#([\p{L}\p{N}_-]*)$/u);if(mm){const s=info.projects.filter(p=>p.toLocaleLowerCase('tr').replace(/\s+/g,'').startsWith(mm[1].toLocaleLowerCase('tr'))).slice(0,6);if(s.length)h+='<span class="sug">'+s.map(p=>'<button data-pj="'+esc(p.replace(/\s+/g,''))+'">#'+esc(p)+'</button>').join('')+'</span>'}}
+           h+='<span class="r">↵ kaydet · ⇥ tür · esc</span>';foot.innerHTML=h}
+          document.getElementById('modes').onclick=e=>{const b=e.target.closest('[data-m]');if(b){setMode(b.dataset.m);routeNow();t.focus()}};
+          document.getElementById('app').onclick=()=>NQ.openApp();
+          foot.onclick=e=>{const a=e.target.closest('[data-at]'),p=e.target.closest('[data-pj]');if(a){t.value='@'+a.dataset.at+' '+t.value.replace(/^\s*@\S*\s?/,'');}if(p){t.value=t.value.replace(/#[\p{L}\p{N}_-]*$/u,'#'+p.dataset.pj+' ')}if(a||p){t.focus();t.selectionStart=t.selectionEnd=t.value.length;hint()}};
+          let rtT=0;t.addEventListener('input',()=>{hint();clearTimeout(rtT);rtT=setTimeout(routeNow,60)});
+          t.addEventListener('keydown',async e=>{
+           if(e.key==='Escape'){e.preventDefault();NQ.hide();return}
+           if(e.key==='Tab'){e.preventDefault();setMode(M[(M.indexOf(mode)+(e.shiftKey?M.length-1:1))%M.length]);routeNow();return}
+           if(e.metaKey&&/^[1-5]$/.test(e.key)){e.preventDefault();setMode(M[+e.key-1]);routeNow();return}
+           if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing){e.preventDefault();if(busy)return;const v=t.value;if(!v.trim()){NQ.hide();return}busy=true;
+            const r=await NQ.save(mode,v);busy=false;if(r&&r.ok){foot.innerHTML='<span class="ok">✓ '+esc(r.msg||'Kaydedildi')+'</span>';t.value='';setTimeout(()=>NQ.hide(),650)}else foot.innerHTML='<span>Kaydedilemedi — Notlarım klasörünü kontrol et</span>'}});
+          NQ.onOpen(async d=>{rt=null;setMode(d.mode||'oto');t.value='';hint();t.focus();try{info=await NQ.info()}catch(e){}});
+          setMode('oto');
+          </script></body></html>
+          EOF_NOTLARIM
+          echo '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' | base64 --decode > icon.png
+          cp ../index.html web/index.html
+      - name: Paketleri kur
+        working-directory: mac
+        run: npm install --no-audit --no-fund --save-dev electron@latest electron-builder@latest
+      - name: Derle
+        working-directory: mac
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+        run: npx electron-builder --mac --universal --publish never
+      - name: Imzala ve dmg yap
+        working-directory: mac
+        run: |
+          APP="$(ls -d dist/mac-universal/*.app | head -1)"
+          codesign --force --deep --sign - "$APP"
+          mkdir dmg
+          cp -R "$APP" dmg/
+          ln -s /Applications dmg/Applications
+          hdiutil create -volname "Notlarim" -srcfolder dmg -ov -format UDZO ../Notlarim-Mac.dmg
+      - uses: softprops/action-gh-release@v2
+        with:
+          tag_name: mac-v${{ github.run_number }}
+          name: Notlarım Mac ${{ github.run_number }}
+          body: Notlarim-Mac.dmg dosyasını indir, aç, Notlarım'ı Applications klasörüne sürükle. İlk açılışta Terminal'de bir kez çalıştır - xattr -cr /Applications/Notlarım.app
+          files: Notlarim-Mac.dmg
