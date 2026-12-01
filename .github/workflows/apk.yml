@@ -71,7 +71,7 @@ jobs:
               <activity android:name=".InputActivity" android:exported="false" android:theme="@style/Alt" android:excludeFromRecents="true" android:taskAffinity=".giris"
                   android:windowSoftInputMode="stateAlwaysVisible|adjustResize" />
               <activity android:name=".NoteActivity" android:exported="false" android:theme="@style/Alt" android:excludeFromRecents="true" android:taskAffinity=".not" />
-              <activity android:name=".PickActivity" android:exported="false" android:theme="@style/Alt" android:excludeFromRecents="true" android:taskAffinity=".sec" />
+              <activity android:name=".PickActivity" android:exported="false" android:theme="@android:style/Theme.Material.Light.NoActionBar" android:excludeFromRecents="true" android:taskAffinity=".sec" />
               <activity android:name=".CaptureActivity" android:exported="false" android:theme="@style/Alt" android:excludeFromRecents="true" android:taskAffinity=".yakala" />
               <activity android:name=".ShareActivity" android:exported="true" android:label="Pano'ya ekle" android:theme="@android:style/Theme.Translucent.NoTitleBar"
                   android:excludeFromRecents="true" android:taskAffinity=".paylas" android:noHistory="true">
@@ -262,7 +262,7 @@ jobs:
 
           /** Ana ekranda kart çalışma: ön yüz → cevabı göster → Tekrar/Zor/İyi/Kolay. */
           public class CardWidget extends AppWidgetProvider {
-              static final String SHOW = "com.emre.notlarim.KART_GOSTER", GRADE = "com.emre.notlarim.KART_PUAN", SKIP = "com.emre.notlarim.KART_ATLA";
+              static final String SHOW = "com.emre.notlarim.KART_GOSTER", GRADE = "com.emre.notlarim.KART_PUAN", SKIP = "com.emre.notlarim.KART_ATLA", REF = "com.emre.notlarim.KART_YENILE";
               static final int[] GB = {R.id.k_g0, R.id.k_g1, R.id.k_g2, R.id.k_g3};
               static final String[] GL = {"Tekrar", "Zor", "İyi", "Kolay"};
 
@@ -285,6 +285,7 @@ jobs:
                   RemoteViews v = new RemoteViews(c.getPackageName(), R.layout.widget_cards);
                   v.setTextViewText(R.id.k_head, due.isEmpty() ? "Kartlar" : "Kartlar · " + due.size() + " bekliyor");
                   v.setOnClickPendingIntent(R.id.k_open, W.app(c, "defter", 61));
+                  v.setOnClickPendingIntent(R.id.k_ref, W.bc(c, CardWidget.class, REF, 66, null));
                   v.setTextViewTextSize(R.id.k_front, TypedValue.COMPLEX_UNIT_SP, 17 * sc);
                   v.setTextViewTextSize(R.id.k_back, TypedValue.COMPLEX_UNIT_SP, 15 * sc);
                   if (k == null) {
@@ -322,14 +323,15 @@ jobs:
               @Override
               public void onReceive(Context c, Intent in) {
                   String a = in.getAction();
-                  if (SHOW.equals(a) || GRADE.equals(a) || SKIP.equals(a)) {
+                  if (SHOW.equals(a) || GRADE.equals(a) || SKIP.equals(a) || REF.equals(a)) {
                       final PendingResult pr = goAsync();
                       final Context ac = c.getApplicationContext();
                       final String x = in.getStringExtra("x");
                       new Thread(() -> {
                           try {
                               SharedPreferences sp = ac.getSharedPreferences("n", Context.MODE_PRIVATE);
-                              if (SHOW.equals(a)) sp.edit().putBoolean("card_show", !sp.getBoolean("card_show", false)).apply();
+                              if (REF.equals(a)) { /* sadece yeniden oku */ }
+                              else if (SHOW.equals(a)) sp.edit().putBoolean("card_show", !sp.getBoolean("card_show", false)).apply();
                               else {
                                   List<Cards.Card> due = Cards.due(ac);
                                   Cards.Card k = pick(ac, due);
@@ -723,6 +725,7 @@ jobs:
           import android.text.style.ForegroundColorSpan;
           import android.text.style.StyleSpan;
           import android.util.TypedValue;
+          import android.view.View;
           import android.widget.RemoteViews;
           import android.widget.RemoteViewsService;
 
@@ -737,7 +740,7 @@ jobs:
               }
 
               /** Liste satırı: başlık (h) ya da sonuç. */
-              static class Row { boolean head; String title, snip, path, tab, file, tid, line, big; }
+              static class Row { boolean head; String title, snip, path, tab, file, tid, line, big, col; int pri = 4; }
 
               static CharSequence hl(String s, String q) {
                   if (s == null) return "";
@@ -757,7 +760,11 @@ jobs:
 
               static class F implements RemoteViewsFactory {
                   final Context c; final String kind; final int wid;
-                  List<Row> rows = new ArrayList<>(); String q = ""; float sc = 1f;
+                  List<Row> rows = new ArrayList<>(); String q = ""; float sc = 1f; boolean dark = false, compact = false;
+
+                  static String pj(Store.Task t) { return t.file == null ? "" : t.file.replaceAll("\\.md$", ""); }
+                  static int dgroupOrd(Store.Task t, String td) { if (t.date.equals("9999")) return Integer.MAX_VALUE; if (t.over) return 0; return Integer.parseInt(t.date.replace("-", "")) - 20000000; }
+                  static String dgroup(Store.Task t, String td) { if (t.date.equals("9999")) return "Tarihsiz"; if (t.over) return "Gecikmiş"; if (t.date.equals(td)) return "Bugün"; if (t.date.equals(Store.day(1))) return "Yarın"; String[] d = Store.dueLabel(t.date, null); return d != null ? d[0] : t.date; }
 
                   F(Context c, String kind, int wid) { this.c = c; this.kind = kind == null ? "search" : kind; this.wid = wid; }
 
@@ -779,13 +786,31 @@ jobs:
                                   Row r = new Row(); r.title = (k.pin ? "📌 " : "") + k.title; r.big = k.big; r.snip = k.sub; r.tab = "gorevler"; out.add(r);
                               }
                           } else if (kind.equals("today")) {
-                              String src = TodayWidget.src(c, wid), td = Store.today(), last = null;
-                              for (Store.Task t : Store.tasks(c, src)) {
-                                  String grp = t.date.equals("9999") ? "Tarihsiz" : t.over ? "Gecikmiş" : t.date.equals(td) ? "Bugün" : t.date.equals(Store.day(1)) ? "Yarın" : t.date;
-                                  if (!src.isEmpty() && !grp.equals(last)) { Row h = new Row(); h.head = true; h.title = grp; out.add(h); last = grp; }
+                              String src = TodayWidget.src(c, wid), td = Store.today(), gm = TodayWidget.grp(c, wid), so = TodayWidget.sort(c, wid);
+                              dark = TodayWidget.dark(c, wid); compact = TodayWidget.compact(c, wid); sc = sc * TodayWidget.size(c, wid);
+                              List<Store.Task> ts = Store.tasks(c, src);
+                              final java.text.Collator col = java.text.Collator.getInstance(new java.util.Locale("tr"));
+                              java.util.Comparator<Store.Task> key = so.equals("pri") ? (a, b) -> a.pri != b.pri ? Integer.compare(a.pri, b.pri) : a.date.compareTo(b.date)
+                                      : so.equals("name") ? (a, b) -> col.compare(a.title, b.title)
+                                      : (a, b) -> { int x = a.date.compareTo(b.date); if (x != 0) return x; if (a.pri != b.pri) return Integer.compare(a.pri, b.pri); return (a.time == null ? "99" : a.time).compareTo(b.time == null ? "99" : b.time); };
+                              java.util.Comparator<Store.Task> gk = gm.equals("pri") ? (a, b) -> Integer.compare(a.pri, b.pri)
+                                      : gm.equals("proj") ? (a, b) -> col.compare(pj(a), pj(b))
+                                      : gm.equals("date") ? (a, b) -> dgroupOrd(a, td) - dgroupOrd(b, td) : (a, b) -> 0;
+                              java.util.Collections.sort(ts, gk.thenComparing(key));
+                              String last = null;
+                              for (Store.Task t : ts) {
+                                  String g = gm.equals("pri") ? (t.pri < 4 ? "Öncelik " + t.pri : "Önceliksiz") : gm.equals("proj") ? pj(t) : gm.equals("date") ? dgroup(t, td) : null;
+                                  if (g != null && !g.equals(last)) { Row h = new Row(); h.head = true; h.title = g; h.tab = "gorevler"; out.add(h); last = g; }
                                   Row r = new Row();
-                                  r.title = (t.over ? "⚠ " : "") + (t.time != null ? t.time + "  " : "") + t.title
-                                          + (src.isEmpty() && t.file != null && !t.file.equals("Gelen Kutusu.md") ? "  · " + t.file.replaceAll("\\.md$", "") : "");
+                                  r.title = t.title; r.pri = t.pri;
+                                  String[] dl = Store.dueLabel(t.date, t.time);
+                                  StringBuilder sb = new StringBuilder();
+                                  if (dl != null) { sb.append("▢ ").append(dl[0]); r.col = dl[1]; }
+                                  if (t.rec) sb.append(sb.length() > 0 ? "  " : "").append("↻");
+                                  if (t.subAll > 0) sb.append(sb.length() > 0 ? "  " : "").append("⤷ ").append(t.subDone).append("/").append(t.subAll);
+                                  r.snip = sb.toString();
+                                  String p = pj(t);
+                                  r.big = gm.equals("proj") ? "" : p.equals("Gelen Kutusu") ? "Gelen Kutusu 📥" : "# " + p;
                                   r.tab = "gorevler"; r.file = t.file; r.tid = t.id; r.line = t.raw;
                                   out.add(r);
                               }
@@ -816,17 +841,35 @@ jobs:
                       RemoteViews v;
                       Intent fill = new Intent();
                       if (r.tab != null) fill.putExtra("tab", r.tab);
-                      if (r.head) {
+                      if (r.head && kind.equals("today")) {
+                          v = new RemoteViews(c.getPackageName(), R.layout.w_thead);
+                          v.setTextViewText(R.id.th_text, r.title);
+                          v.setTextViewTextSize(R.id.th_text, TypedValue.COMPLEX_UNIT_SP, 14 * sc);
+                          v.setTextColor(R.id.th_text, dark ? 0xFFEEEEEE : 0xFF202020);
+                          v.setOnClickFillInIntent(R.id.th_text, fill);
+                      } else if (r.head) {
                           v = new RemoteViews(c.getPackageName(), R.layout.w_head);
                           v.setTextViewText(R.id.h_text, r.title);
                           v.setTextViewTextSize(R.id.h_text, TypedValue.COMPLEX_UNIT_SP, 13 * sc);
                           v.setOnClickFillInIntent(R.id.h_text, fill);
                       } else if (kind.equals("today")) {
                           v = new RemoteViews(c.getPackageName(), R.layout.w_task);
-                          v.setTextViewText(R.id.k_text, r.title.replaceFirst("^○ ", ""));
+                          v.setTextViewText(R.id.k_text, r.title);
+                          v.setImageViewResource(R.id.k_chk, r.pri == 1 ? R.drawable.chk_p1 : r.pri == 2 ? R.drawable.chk_p2 : r.pri == 3 ? R.drawable.chk_p3 : R.drawable.chk_p4);
+                          v.setTextViewText(R.id.k_sub, r.snip == null ? "" : r.snip);
+                          v.setViewVisibility(R.id.k_sub, r.snip == null || r.snip.isEmpty() ? View.GONE : View.VISIBLE);
+                          v.setTextColor(R.id.k_sub, Color.parseColor(r.col != null ? r.col : "#808080"));
+                          v.setTextViewText(R.id.k_proj, r.big == null ? "" : r.big);
                           v.setTextViewTextSize(R.id.k_text, TypedValue.COMPLEX_UNIT_SP, 15 * sc);
-                          v.setTextViewTextSize(R.id.k_chk, TypedValue.COMPLEX_UNIT_SP, 28 * sc);
-                          v.setOnClickFillInIntent(R.id.k_text, fill);
+                          v.setTextColor(R.id.k_text, dark ? 0xFFEEEEEE : 0xFF202020);
+                          v.setTextColor(R.id.k_proj, dark ? 0xFFA0A0A0 : 0xFF808080);
+                          int px = Math.round((compact ? 3 : 10) * c.getResources().getDisplayMetrics().density);
+                          v.setViewPadding(R.id.k_body, 0, px, 0, px);
+                          int cp = Math.round((compact ? 12 : 16) * c.getResources().getDisplayMetrics().density), hp = Math.round(16 * c.getResources().getDisplayMetrics().density), vp = Math.round((compact ? 10 : 16) * c.getResources().getDisplayMetrics().density);
+                          v.setViewPadding(R.id.k_chk, hp, vp, Math.round(14 * c.getResources().getDisplayMetrics().density), vp);
+                          v.setTextViewTextSize(R.id.k_sub, TypedValue.COMPLEX_UNIT_SP, 13 * sc);
+                          v.setTextViewTextSize(R.id.k_proj, TypedValue.COMPLEX_UNIT_SP, 13 * sc);
+                          v.setOnClickFillInIntent(R.id.k_body, fill);
                           Intent tk = new Intent().putExtra("op", "tick").putExtra("file", r.file).putExtra("tid", r.tid).putExtra("line", r.line);
                           v.setOnClickFillInIntent(R.id.k_chk, tk);
                       } else if (kind.equals("counters")) {
@@ -1202,65 +1245,128 @@ jobs:
           package com.emre.notlarim;
 
           import android.app.Activity;
+          import android.app.AlertDialog;
+          import android.content.SharedPreferences;
           import android.graphics.Color;
-          import android.graphics.drawable.GradientDrawable;
+          import android.graphics.Typeface;
           import android.os.Bundle;
           import android.view.Gravity;
-          import android.widget.FrameLayout;
+          import android.view.View;
+          import android.widget.CheckBox;
           import android.widget.LinearLayout;
           import android.widget.ScrollView;
+          import android.widget.SeekBar;
           import android.widget.TextView;
 
           import java.util.ArrayList;
           import java.util.List;
 
-          /** Bugün widget'ının hangi listeyi göstereceğini seçer. */
+          /** Görevler widget'ının ayarları (Todoist'teki gibi): görünüm, gruplama, sıralama, tema, yazı boyutu, opaklık, kompakt. */
           public class PickActivity extends Activity {
+              int wid; float dp; SharedPreferences sp; LinearLayout list;
+
               @Override
               protected void onCreate(Bundle b) {
                   super.onCreate(b);
-                  final int wid = getIntent().getIntExtra("wid", 0);
-                  float dp = getResources().getDisplayMetrics().density;
-                  String cur = TodayWidget.src(this, wid);
-
-                  FrameLayout root = new FrameLayout(this);
-                  root.setOnClickListener(v -> finish());
-                  LinearLayout box = new LinearLayout(this);
-                  box.setOrientation(LinearLayout.VERTICAL);
-                  box.setClickable(true);
-                  int p = (int) (16 * dp);
-                  box.setPadding(p, p, p, p);
-                  GradientDrawable bg = new GradientDrawable(); bg.setColor(Color.parseColor("#1C1A24")); bg.setCornerRadii(new float[]{22 * dp, 22 * dp, 22 * dp, 22 * dp, 0, 0, 0, 0});
-                  box.setBackground(bg);
+                  wid = getIntent().getIntExtra("wid", 0);
+                  dp = getResources().getDisplayMetrics().density;
+                  sp = getSharedPreferences("n", MODE_PRIVATE);
+                  getWindow().setStatusBarColor(Color.parseColor("#F7F7F7"));
+                  getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR);
+                  LinearLayout root = new LinearLayout(this);
+                  root.setOrientation(LinearLayout.VERTICAL);
+                  root.setBackgroundColor(Color.parseColor("#F7F7F7"));
+                  LinearLayout bar = new LinearLayout(this);
+                  bar.setGravity(Gravity.CENTER_VERTICAL);
+                  bar.setPadding(px(20), px(18), px(12), px(14));
                   TextView h = new TextView(this);
-                  h.setText("Widget'ta ne görünsün?"); h.setTextColor(Color.WHITE); h.setTextSize(17); h.setPadding(0, 0, 0, (int) (8 * dp));
-                  box.addView(h);
-
-                  LinearLayout list = new LinearLayout(this);
-                  list.setOrientation(LinearLayout.VERTICAL);
-                  List<String[]> opts = new ArrayList<>();
-                  opts.add(new String[]{"", "📅 Bugün (tüm projeler, gecikenler dahil)"});
-                  opts.add(new String[]{"*", "🗂 Tüm açık görevler"});
-                  for (String pr : Store.projects(this)) opts.add(new String[]{pr, (pr.equals("Gelen Kutusu") ? "📥 " : "# ") + pr});
-                  for (String[] o : opts) {
-                      TextView t = new TextView(this);
-                      t.setText(o[1] + (o[0].equals(cur) ? "   ✓" : ""));
-                      t.setTextColor(o[0].equals(cur) ? Color.parseColor("#B69CFF") : Color.parseColor("#E9E4F5"));
-                      t.setTextSize(16);
-                      t.setPadding((int) (6 * dp), (int) (12 * dp), (int) (6 * dp), (int) (12 * dp));
-                      t.setOnClickListener(v -> {
-                          getSharedPreferences("n", MODE_PRIVATE).edit().putString("tsrc_" + wid, o[0]).apply();
-                          Store.updateAll(this);
-                          finish();
-                      });
-                      list.addView(t);
-                  }
+                  h.setText("Widget ayarları"); h.setTextSize(24); h.setTextColor(Color.parseColor("#202020")); h.setTypeface(Typeface.DEFAULT_BOLD);
+                  bar.addView(h, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1));
+                  TextView ok = new TextView(this);
+                  ok.setText("✓"); ok.setTextSize(26); ok.setTextColor(Color.parseColor("#DC4C3E")); ok.setPadding(px(14), px(4), px(14), px(4));
+                  ok.setOnClickListener(v -> finish());
+                  bar.addView(ok);
+                  root.addView(bar);
                   ScrollView sv = new ScrollView(this);
+                  list = new LinearLayout(this);
+                  list.setOrientation(LinearLayout.VERTICAL);
                   sv.addView(list);
-                  box.addView(sv, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
-                  FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM);
-                  root.addView(box, lp);
+                  root.addView(sv, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1));
                   setContentView(root);
+                  draw();
+              }
+
+              int px(float v) { return Math.round(v * dp); }
+              String k(String base) { return base + "_" + wid; }
+              void save(String key, String val) { sp.edit().putString(k(key), val).apply(); Store.updateAll(this); draw(); }
+
+              void choice(String title, String key, String def, String[][] opts) {
+                  String cur = sp.getString(k(key), def);
+                  String lbl = opts[0][1];
+                  int sel = 0;
+                  for (int i = 0; i < opts.length; i++) if (opts[i][0].equals(cur)) { lbl = opts[i][1]; sel = i; }
+                  final int fs = sel;
+                  row(title, lbl, v -> {
+                      String[] names = new String[opts.length];
+                      for (int i = 0; i < opts.length; i++) names[i] = opts[i][1];
+                      new AlertDialog.Builder(this).setTitle(title).setSingleChoiceItems(names, fs, (d, w) -> { d.dismiss(); save(key, opts[w][0]); }).setNegativeButton("Vazgeç", null).show();
+                  });
+              }
+
+              void row(String title, String value, View.OnClickListener on) {
+                  LinearLayout r = new LinearLayout(this);
+                  r.setOrientation(LinearLayout.VERTICAL);
+                  r.setPadding(px(20), px(16), px(20), px(16));
+                  r.setBackgroundResource(android.R.drawable.list_selector_background);
+                  TextView t = new TextView(this); t.setText(title); t.setTextSize(18); t.setTextColor(Color.parseColor("#202020"));
+                  r.addView(t);
+                  if (value != null) { TextView s = new TextView(this); s.setText(value); s.setTextSize(15); s.setTextColor(Color.parseColor("#808080")); s.setPadding(0, px(2), 0, 0); r.addView(s); }
+                  if (on != null) r.setOnClickListener(on);
+                  list.addView(r);
+              }
+
+              void draw() {
+                  list.removeAllViews();
+                  // görünüm (kaynak)
+                  List<String[]> src = new ArrayList<>();
+                  src.add(new String[]{"", "Bugün (gecikenler dahil)"});
+                  src.add(new String[]{"*", "Tüm açık görevler"});
+                  for (String p : Store.projects(this)) src.add(new String[]{p, p.equals("Gelen Kutusu") ? "Gelen Kutusu" : "# " + p});
+                  choice("Görünüm seç", "tsrc", "", src.toArray(new String[0][]));
+                  choice("Gruplama", "tgrp", "date", new String[][]{{"date", "Tarihe göre"}, {"pri", "Önceliğe göre"}, {"proj", "Projeye göre"}, {"none", "Gruplama yok"}});
+                  choice("Sıralama", "tsort", "date", new String[][]{{"date", "Tarih"}, {"pri", "Öncelik"}, {"name", "Ad (A-Z)"}});
+                  choice("Görünüm", "ttheme", "light", new String[][]{{"light", "Açık"}, {"dark", "Koyu"}});
+                  choice("Yazı boyutu", "tsize", "1", new String[][]{{"0.85", "Küçük"}, {"1", "Normal"}, {"1.15", "Büyük"}, {"1.3", "Çok büyük"}});
+                  // opaklık
+                  LinearLayout o = new LinearLayout(this);
+                  o.setGravity(Gravity.CENTER_VERTICAL);
+                  o.setPadding(px(20), px(14), px(20), px(14));
+                  TextView ot = new TextView(this); ot.setText("Opaklık"); ot.setTextSize(18); ot.setTextColor(Color.parseColor("#202020"));
+                  o.addView(ot);
+                  SeekBar sb = new SeekBar(this); sb.setMax(100);
+                  int a = sp.getInt(k("talpha"), 100);
+                  sb.setProgress(a);
+                  TextView ov = new TextView(this); ov.setText(a + "%"); ov.setTextSize(16); ov.setTextColor(Color.parseColor("#606060")); ov.setMinWidth(px(52)); ov.setGravity(Gravity.END);
+                  sb.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+                      public void onProgressChanged(SeekBar s, int p, boolean u) { ov.setText(p + "%"); }
+                      public void onStartTrackingTouch(SeekBar s) { }
+                      public void onStopTrackingTouch(SeekBar s) { sp.edit().putInt(k("talpha"), Math.max(0, s.getProgress())).apply(); Store.updateAll(PickActivity.this); }
+                  });
+                  o.addView(sb, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1));
+                  o.addView(ov);
+                  list.addView(o);
+                  // kompakt
+                  LinearLayout cm = new LinearLayout(this);
+                  cm.setGravity(Gravity.CENTER_VERTICAL);
+                  cm.setPadding(px(20), px(10), px(14), px(10));
+                  TextView ct = new TextView(this); ct.setText("Kompakt mod"); ct.setTextSize(18); ct.setTextColor(Color.parseColor("#202020"));
+                  cm.addView(ct, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1));
+                  CheckBox cb = new CheckBox(this);
+                  cb.setChecked(sp.getBoolean(k("tcompact"), false));
+                  cb.setOnCheckedChangeListener((v, on) -> { sp.edit().putBoolean(k("tcompact"), on).apply(); Store.updateAll(this); });
+                  cm.addView(cb);
+                  cm.setOnClickListener(v -> cb.toggle());
+                  list.addView(cm);
               }
           }
           EOF_NOTLARIM
@@ -1427,6 +1533,17 @@ jobs:
 
           public class SearchWidget extends AppWidgetProvider {
               static final int MAX = 500;
+              static final String CLEAR = "com.emre.notlarim.ARA_TEMIZLE";
+
+              @Override
+              public void onReceive(Context c, Intent in) {
+                  if (CLEAR.equals(in.getAction())) {
+                      c.getSharedPreferences("n", Context.MODE_PRIVATE).edit().putString("q", "").apply();
+                      Store.updateAll(c);
+                      return;
+                  }
+                  super.onReceive(c, in);
+              }
 
               @Override
               public void onUpdate(Context c, AppWidgetManager m, int[] ids) {
@@ -1447,6 +1564,8 @@ jobs:
                       RemoteViews v = new RemoteViews(c.getPackageName(), R.layout.widget_search);
                       v.setTextViewText(R.id.s_bar, q.isEmpty() ? "🔍  Tüm uygulamalarda ara" : "🔍  " + q);
                       v.setOnClickPendingIntent(R.id.s_bar, W.input(c, "ara", 31));
+                      v.setViewVisibility(R.id.s_clear, q.isEmpty() ? android.view.View.GONE : android.view.View.VISIBLE);
+                      v.setOnClickPendingIntent(R.id.s_clear, W.bc(c, SearchWidget.class, CLEAR, 32, null));
                       v.setTextViewText(R.id.s_info, info);
                       v.setTextViewText(R.id.s_empty, q.isEmpty() ? "Aramak için yukarıya dokun" : "Sonuç yok");
                       Intent si = new Intent(c, ListService.class).putExtra("kind", "search").putExtra("wid", id);
@@ -1882,7 +2001,7 @@ jobs:
               }
 
               /* ---------- bugün ---------- */
-              static class Task { String date, time, title, file, id, raw; boolean over; }
+              static class Task { String date, time, title, file, id, raw; boolean over, rec; int pri = 4, subDone, subAll; }
 
               static List<Task> todayTasks(Context c) { return tasks(c, ""); }
 
@@ -1902,7 +2021,9 @@ jobs:
                   for (File f : fs) {
                       if (!f.getName().endsWith(".md") || f.getName().equals("Sayaçlar.md")) continue;
                       if (!src.isEmpty() && !src.equals("*") && !f.getName().equals(src + ".md")) continue;
-                      for (String l : read(f).split("\n")) {
+                      String[] LL = read(f).split("\n");
+                      for (int li = 0; li < LL.length; li++) {
+                          String l = LL[li];
                           if (!l.matches("^\\s*[-*] \\[ \\] .*")) continue;
                           Matcher dm = dp.matcher(l);
                           String d = dm.find() ? dm.group(1) : null;
@@ -1911,14 +2032,53 @@ jobs:
                           Matcher tm = tp.matcher(l); k.time = tm.find() ? tm.group(1) : null;
                           k.title = cleanTask(l); k.raw = l;
                           Matcher im = Pattern.compile("\\^([\\w-]+)\\s*$").matcher(l); k.id = im.find() ? im.group(1) : null;
+                          k.pri = l.contains("🔺") ? 1 : l.contains("⏫") ? 2 : l.contains("🔼") ? 3 : 4;
+                          k.rec = l.contains("🔁");
+                          int ind = indent(l);
+                          for (int j = li + 1; j < LL.length; j++) {
+                              if (!LL[j].matches("^\\s*[-*] \\[.\\] .*")) { if (LL[j].trim().isEmpty()) continue; else break; }
+                              int dj = indent(LL[j]);
+                              if (dj <= ind) break;
+                              if (dj == ind + 1) { k.subAll++; if (LL[j].matches("^\\s*[-*] \\[[xX]\\] .*")) k.subDone++; }
+                          }
                           out.add(k);
                       }
                   }
                   Collections.sort(out, (a, b) -> {
                       int x = a.date.compareTo(b.date); if (x != 0) return x;
+                      if (a.pri != b.pri) return Integer.compare(a.pri, b.pri);
                       return (a.time == null ? "99" : a.time).compareTo(b.time == null ? "99" : b.time);
                   });
                   return out;
+              }
+
+              static int indent(String l) {
+                  int d = 0, sp = 0;
+                  for (int i = 0; i < l.length(); i++) { char ch = l.charAt(i); if (ch == '\t') d++; else if (ch == ' ') { if (++sp == 2) { d++; sp = 0; } } else break; }
+                  return d;
+              }
+
+              static final String[] AYK = {"Oca", "Şub", "Mar", "Nis", "May", "Haz", "Tem", "Ağu", "Eyl", "Eki", "Kas", "Ara"};
+              static final String[] GUN = {"Pazar", "Pazartesi", "Salı", "Çarşamba", "Perşembe", "Cuma", "Cumartesi"};
+
+              /** Todoist gibi tarih: {etiket, renk} */
+              static String[] dueLabel(String date, String time) {
+                  if (date == null || date.equals("9999")) return null;
+                  String td = today(), lbl, col;
+                  try {
+                      SimpleDateFormat f = new SimpleDateFormat("yyyy-MM-dd", Locale.US);
+                      Calendar d = Calendar.getInstance(); d.setTime(f.parse(date));
+                      Calendar t = Calendar.getInstance(); t.setTime(f.parse(td));
+                      long diff = Math.round((d.getTimeInMillis() - t.getTimeInMillis()) / 864e5);
+                      String dm = d.get(Calendar.DATE) + " " + AYK[d.get(Calendar.MONTH)] + (d.get(Calendar.YEAR) != t.get(Calendar.YEAR) ? " " + d.get(Calendar.YEAR) : "");
+                      if (diff == 0) { lbl = "Bugün"; col = "#058527"; }
+                      else if (diff == 1) { lbl = "Yarın"; col = "#AD6200"; }
+                      else if (diff == -1) { lbl = "Dün"; col = "#D1453B"; }
+                      else if (diff < 0) { lbl = dm; col = "#D1453B"; }
+                      else if (diff < 7) { lbl = GUN[d.get(Calendar.DAY_OF_WEEK) - 1]; col = "#692FC2"; }
+                      else { lbl = dm; col = "#692FC2"; }
+                  } catch (Exception e) { return null; }
+                  return new String[]{lbl + (time != null ? " " + time : ""), col};
               }
 
               /* ---------- arama ---------- */
@@ -2004,11 +2164,21 @@ jobs:
           import android.appwidget.AppWidgetProvider;
           import android.content.Context;
           import android.content.Intent;
+          import android.content.SharedPreferences;
           import android.net.Uri;
+          import android.util.TypedValue;
           import android.widget.RemoteViews;
 
           public class TodayWidget extends AppWidgetProvider {
-              static String src(Context c, int id) { return c.getSharedPreferences("n", Context.MODE_PRIVATE).getString("tsrc_" + id, ""); }
+              static SharedPreferences sp(Context c) { return c.getSharedPreferences("n", Context.MODE_PRIVATE); }
+              static String src(Context c, int id) { return sp(c).getString("tsrc_" + id, ""); }
+              static String grp(Context c, int id) { return sp(c).getString("tgrp_" + id, "date"); }
+              static String sort(Context c, int id) { return sp(c).getString("tsort_" + id, "date"); }
+              static boolean dark(Context c, int id) { return "dark".equals(sp(c).getString("ttheme_" + id, "light")); }
+              static float size(Context c, int id) { try { return Float.parseFloat(sp(c).getString("tsize_" + id, "1")); } catch (Exception e) { return 1f; } }
+              static int alpha(Context c, int id) { return sp(c).getInt("talpha_" + id, 100); }
+              static boolean compact(Context c, int id) { return sp(c).getBoolean("tcompact_" + id, false); }
+              static boolean showDone(Context c, int id) { return sp(c).getBoolean("tdone_" + id, false); }
 
               static String label(String s) { return s.isEmpty() ? "Bugün" : s.equals("*") ? "Tüm görevler" : s; }
 
@@ -2018,9 +2188,13 @@ jobs:
                       RemoteViews v = new RemoteViews(c.getPackageName(), R.layout.widget_today);
                       String s = src(c, id);
                       int n = Store.tasks(c, s).size();
-                      v.setTextViewText(R.id.t_title, label(s) + (n > 0 ? " · " + n : "") + "  ▾");
+                      v.setImageViewResource(R.id.t_bgimg, dark(c, id) ? R.drawable.t_bg_dark : R.drawable.t_bg);
+                      v.setInt(R.id.t_bgimg, "setImageAlpha", Math.round(alpha(c, id) * 2.55f));
+                      v.setTextViewText(R.id.t_title, label(s) + (n > 0 ? "  " + n : "") + " ⌄");
+                      v.setTextViewTextSize(R.id.t_title, TypedValue.COMPLEX_UNIT_SP, 19 * Store.scale(c) * size(c, id));
+                      v.setTextColor(R.id.t_empty, dark(c, id) ? 0xFFA0A0A0 : 0xFF808080);
                       v.setOnClickPendingIntent(R.id.t_title, W.act(c, PickActivity.class, 2000 + id, id));
-                      v.setOnClickPendingIntent(R.id.t_open, W.app(c, "gorevler", 21));
+                      v.setOnClickPendingIntent(R.id.t_logo, W.app(c, "gorevler", 21));
                       v.setOnClickPendingIntent(R.id.t_add, W.input(c, "gorev", 22));
                       Intent si = new Intent(c, ListService.class).putExtra("kind", "today").putExtra("wid", id);
                       si.setData(Uri.parse("notlarim://today/" + id));
@@ -2066,11 +2240,55 @@ jobs:
           }
           EOF_NOTLARIM
           mkdir -p "app/src/main/res/drawable"
+          cat > "app/src/main/res/drawable/chk_p1.xml" <<'EOF_NOTLARIM'
+          <vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24">
+            <path android:fillColor="#FCECEA" android:strokeColor="#D1453B" android:strokeWidth="1.6" android:pathData="M12,2.8a9.2,9.2 0 1 0 0,18.4a9.2,9.2 0 1 0 0,-18.4z"/>
+          </vector>
+          EOF_NOTLARIM
+          cat > "app/src/main/res/drawable/chk_p2.xml" <<'EOF_NOTLARIM'
+          <vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24">
+            <path android:fillColor="#FDF3E4" android:strokeColor="#EB8909" android:strokeWidth="1.6" android:pathData="M12,2.8a9.2,9.2 0 1 0 0,18.4a9.2,9.2 0 1 0 0,-18.4z"/>
+          </vector>
+          EOF_NOTLARIM
+          cat > "app/src/main/res/drawable/chk_p3.xml" <<'EOF_NOTLARIM'
+          <vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24">
+            <path android:fillColor="#EAF1FC" android:strokeColor="#246FE0" android:strokeWidth="1.6" android:pathData="M12,2.8a9.2,9.2 0 1 0 0,18.4a9.2,9.2 0 1 0 0,-18.4z"/>
+          </vector>
+          EOF_NOTLARIM
+          cat > "app/src/main/res/drawable/chk_p4.xml" <<'EOF_NOTLARIM'
+          <vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24">
+            <path android:fillColor="#00000000" android:strokeColor="#9E9E9E" android:strokeWidth="1.6" android:pathData="M12,2.8a9.2,9.2 0 1 0 0,18.4a9.2,9.2 0 1 0 0,-18.4z"/>
+          </vector>
+          EOF_NOTLARIM
           cat > "app/src/main/res/drawable/ic_fg.xml" <<'EOF_NOTLARIM'
           <vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
             <path android:fillColor="#FFFFFF" android:pathData="M38,30h32a4,4 0 0 1 4,4v40a4,4 0 0 1 -4,4h-32a4,4 0 0 1 -4,-4v-40a4,4 0 0 1 4,-4z"/>
             <path android:fillColor="#FF7F7F" android:pathData="M60,30h8v18l-4,-3l-4,3z"/>
             <path android:fillColor="#9B85F2" android:pathData="M44,58h20v3h-20z M44,65h14v3h-14z"/>
+          </vector>
+          EOF_NOTLARIM
+          cat > "app/src/main/res/drawable/t_add.xml" <<'EOF_NOTLARIM'
+          <vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="34dp" android:height="34dp" android:viewportWidth="24" android:viewportHeight="24">
+            <path android:fillColor="#DC4C3E" android:pathData="M12,1a11,11 0 1 0 0,22a11,11 0 1 0 0,-22z"/>
+            <path android:strokeColor="#FFFFFF" android:strokeWidth="2.2" android:strokeLineCap="round" android:pathData="M12,7v10M7,12h10"/>
+          </vector>
+          EOF_NOTLARIM
+          cat > "app/src/main/res/drawable/t_bg.xml" <<'EOF_NOTLARIM'
+          <shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle"><solid android:color="#FFFFFF"/><corners android:radius="22dp"/></shape>
+          EOF_NOTLARIM
+          cat > "app/src/main/res/drawable/t_bg_dark.xml" <<'EOF_NOTLARIM'
+          <shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle"><solid android:color="#1F1F1F"/><corners android:radius="22dp"/></shape>
+          EOF_NOTLARIM
+          cat > "app/src/main/res/drawable/t_div.xml" <<'EOF_NOTLARIM'
+          <shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle"><solid android:color="#FFFFFF"/></shape>
+          EOF_NOTLARIM
+          cat > "app/src/main/res/drawable/t_head.xml" <<'EOF_NOTLARIM'
+          <shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle"><solid android:color="#FBF7F3"/><corners android:topLeftRadius="22dp" android:topRightRadius="22dp"/></shape>
+          EOF_NOTLARIM
+          cat > "app/src/main/res/drawable/t_logo.xml" <<'EOF_NOTLARIM'
+          <vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="26dp" android:height="26dp" android:viewportWidth="24" android:viewportHeight="24">
+            <path android:fillColor="#DC4C3E" android:pathData="M5,2h14a3,3 0 0 1 3,3v14a3,3 0 0 1 -3,3H5a3,3 0 0 1 -3,-3V5a3,3 0 0 1 3,-3z"/>
+            <path android:strokeColor="#FFFFFF" android:strokeWidth="2.2" android:strokeLineCap="round" android:strokeLineJoin="round" android:fillColor="#00000000" android:pathData="M7,12.5l3.2,3.2l6.8,-7.2"/>
           </vector>
           EOF_NOTLARIM
           cat > "app/src/main/res/drawable/w_bg.xml" <<'EOF_NOTLARIM'
@@ -2126,12 +2344,26 @@ jobs:
           cat > "app/src/main/res/layout/w_task.xml" <<'EOF_NOTLARIM'
           <?xml version="1.0" encoding="utf-8"?>
           <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android" android:layout_width="match_parent" android:layout_height="wrap_content"
-              android:orientation="horizontal" android:gravity="center_vertical">
-            <TextView android:id="@+id/k_chk" android:layout_width="54dp" android:layout_height="50dp" android:gravity="center" android:text="◯"
-                android:textColor="#B69CFF" android:textSize="28sp"/>
-            <TextView android:id="@+id/k_text" android:layout_width="0dp" android:layout_weight="1" android:layout_height="wrap_content"
-                android:paddingTop="7dp" android:paddingBottom="7dp" android:textColor="#E9E4F5" android:textSize="14sp" android:maxLines="2" android:ellipsize="end"/>
+              android:orientation="horizontal" android:gravity="center_vertical" android:paddingEnd="14dp">
+            <ImageView android:id="@+id/k_chk" android:layout_width="wrap_content" android:layout_height="wrap_content" android:paddingStart="16dp" android:paddingEnd="14dp"
+                android:paddingTop="16dp" android:paddingBottom="16dp" android:src="@drawable/chk_p4" android:contentDescription="Tamamla"/>
+            <LinearLayout android:id="@+id/k_body" android:layout_width="0dp" android:layout_weight="1" android:layout_height="wrap_content" android:orientation="vertical"
+                android:paddingTop="10dp" android:paddingBottom="10dp">
+              <TextView android:id="@+id/k_text" android:layout_width="match_parent" android:layout_height="wrap_content" android:textColor="#202020" android:textSize="15sp"
+                  android:maxLines="2" android:ellipsize="end"/>
+              <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal" android:gravity="center_vertical">
+                <TextView android:id="@+id/k_sub" android:layout_width="0dp" android:layout_weight="1" android:layout_height="wrap_content" android:textColor="#D1453B"
+                    android:textSize="13sp" android:maxLines="1" android:ellipsize="end" android:layout_marginTop="2dp"/>
+                <TextView android:id="@+id/k_proj" android:layout_width="wrap_content" android:layout_height="wrap_content" android:textColor="#808080" android:textSize="13sp"
+                    android:maxLines="1" android:layout_marginStart="8dp"/>
+              </LinearLayout>
+            </LinearLayout>
           </LinearLayout>
+          EOF_NOTLARIM
+          cat > "app/src/main/res/layout/w_thead.xml" <<'EOF_NOTLARIM'
+          <?xml version="1.0" encoding="utf-8"?>
+          <TextView xmlns:android="http://schemas.android.com/apk/res/android" android:id="@+id/th_text" android:layout_width="match_parent" android:layout_height="wrap_content"
+              android:paddingStart="16dp" android:paddingTop="12dp" android:paddingBottom="8dp" android:textColor="#202020" android:textSize="14sp" android:textStyle="bold"/>
           EOF_NOTLARIM
           cat > "app/src/main/res/layout/widget_cards.xml" <<'EOF_NOTLARIM'
           <?xml version="1.0" encoding="utf-8"?>
@@ -2140,6 +2372,8 @@ jobs:
             <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal" android:gravity="center_vertical">
               <TextView android:id="@+id/k_head" android:layout_width="0dp" android:layout_weight="1" android:layout_height="wrap_content" android:text="Kartlar"
                   android:textColor="#FFFFFF" android:textSize="16sp" android:textStyle="bold"/>
+              <TextView android:id="@+id/k_ref" android:layout_width="wrap_content" android:layout_height="wrap_content" android:paddingStart="10dp" android:paddingEnd="10dp"
+                  android:paddingTop="4dp" android:paddingBottom="4dp" android:text="⟳" android:textColor="#BDB5D6" android:textSize="18sp" android:contentDescription="Yenile"/>
               <TextView android:id="@+id/k_skip" android:layout_width="wrap_content" android:layout_height="wrap_content" android:paddingStart="10dp" android:paddingEnd="10dp"
                   android:paddingTop="4dp" android:paddingBottom="4dp" android:text="Atla ⏭" android:textColor="#BDB5D6" android:textSize="13sp"/>
               <TextView android:id="@+id/k_open" android:layout_width="wrap_content" android:layout_height="wrap_content" android:paddingStart="10dp" android:paddingEnd="6dp"
@@ -2191,9 +2425,13 @@ jobs:
           <?xml version="1.0" encoding="utf-8"?>
           <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android" android:layout_width="match_parent" android:layout_height="match_parent"
               android:orientation="vertical" android:padding="12dp" android:background="@drawable/w_bg">
-            <TextView android:id="@+id/s_bar" android:layout_width="match_parent" android:layout_height="44dp" android:background="@drawable/w_field"
-                android:gravity="center_vertical" android:paddingStart="14dp" android:paddingEnd="14dp" android:text="🔍  Notlarda ara" android:textColor="#BDB5D6" android:textSize="15sp"
-                android:maxLines="1" android:ellipsize="end"/>
+            <LinearLayout android:layout_width="match_parent" android:layout_height="44dp" android:orientation="horizontal" android:background="@drawable/w_field" android:gravity="center_vertical">
+              <TextView android:id="@+id/s_bar" android:layout_width="0dp" android:layout_weight="1" android:layout_height="match_parent"
+                  android:gravity="center_vertical" android:paddingStart="14dp" android:paddingEnd="8dp" android:text="🔍  Notlarda ara" android:textColor="#BDB5D6" android:textSize="15sp"
+                  android:maxLines="1" android:ellipsize="end"/>
+              <TextView android:id="@+id/s_clear" android:layout_width="48dp" android:layout_height="match_parent" android:gravity="center" android:text="✕"
+                  android:textColor="#E9E4F5" android:textSize="18sp" android:visibility="gone" android:contentDescription="Aramayı temizle"/>
+            </LinearLayout>
             <TextView android:id="@+id/s_info" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="6dp"
                 android:textColor="#9A93B0" android:textSize="12sp" android:text=""/>
             <FrameLayout android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1" android:layout_marginTop="2dp">
@@ -2205,22 +2443,23 @@ jobs:
           EOF_NOTLARIM
           cat > "app/src/main/res/layout/widget_today.xml" <<'EOF_NOTLARIM'
           <?xml version="1.0" encoding="utf-8"?>
-          <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android" android:id="@+id/t_root" android:layout_width="match_parent" android:layout_height="match_parent"
-              android:orientation="vertical" android:padding="12dp" android:background="@drawable/w_bg">
-            <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal" android:gravity="center_vertical">
-              <TextView android:id="@+id/t_title" android:layout_width="0dp" android:layout_weight="1" android:layout_height="wrap_content" android:text="Bugün ▾"
-                  android:textColor="#FFFFFF" android:textSize="18sp" android:textStyle="bold" android:maxLines="1" android:ellipsize="end" android:paddingTop="4dp" android:paddingBottom="4dp"/>
-              <TextView android:id="@+id/t_open" android:layout_width="wrap_content" android:layout_height="wrap_content" android:paddingStart="10dp" android:paddingEnd="10dp"
-                  android:paddingTop="4dp" android:paddingBottom="4dp" android:text="↗" android:textColor="#BDB5D6" android:textSize="18sp"/>
-              <TextView android:id="@+id/t_add" android:layout_width="wrap_content" android:layout_height="wrap_content" android:paddingStart="12dp" android:paddingEnd="12dp"
-                  android:paddingTop="4dp" android:paddingBottom="4dp" android:background="@drawable/w_btn" android:text="＋" android:textColor="#FFFFFF" android:textSize="18sp"/>
+          <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android" android:id="@+id/t_root" android:layout_width="match_parent" android:layout_height="match_parent">
+            <ImageView android:id="@+id/t_bgimg" android:layout_width="match_parent" android:layout_height="match_parent" android:src="@drawable/t_bg" android:scaleType="fitXY" android:contentDescription="@null"/>
+            <LinearLayout android:layout_width="match_parent" android:layout_height="match_parent" android:orientation="vertical">
+              <LinearLayout android:id="@+id/t_head" android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal" android:gravity="center_vertical"
+                  android:paddingStart="14dp" android:paddingEnd="10dp" android:paddingTop="10dp" android:paddingBottom="8dp">
+                <ImageView android:id="@+id/t_logo" android:layout_width="26dp" android:layout_height="26dp" android:src="@drawable/t_logo" android:contentDescription="Notlarım"/>
+                <TextView android:id="@+id/t_title" android:layout_width="0dp" android:layout_weight="1" android:layout_height="wrap_content" android:layout_marginStart="12dp"
+                    android:text="Bugün ⌄" android:textColor="#DC4C3E" android:textSize="19sp" android:textStyle="bold" android:maxLines="1" android:ellipsize="end"/>
+                <ImageView android:id="@+id/t_add" android:layout_width="40dp" android:layout_height="40dp" android:padding="3dp" android:src="@drawable/t_add" android:contentDescription="Görev ekle"/>
+              </LinearLayout>
+              <FrameLayout android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1">
+                <ListView android:id="@+id/t_list" android:layout_width="match_parent" android:layout_height="match_parent" android:divider="#26888888" android:dividerHeight="1dp"/>
+                <TextView android:id="@+id/t_empty" android:layout_width="match_parent" android:layout_height="match_parent" android:gravity="center"
+                    android:textColor="#808080" android:textSize="14sp" android:text="Görev yok 🎉"/>
+              </FrameLayout>
             </LinearLayout>
-            <FrameLayout android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1" android:layout_marginTop="6dp">
-              <ListView android:id="@+id/t_list" android:layout_width="match_parent" android:layout_height="match_parent" android:divider="@null" android:dividerHeight="0dp"/>
-              <TextView android:id="@+id/t_empty" android:layout_width="match_parent" android:layout_height="match_parent" android:gravity="center"
-                  android:textColor="#9A93B0" android:textSize="14sp" android:text="Görev yok."/>
-            </FrameLayout>
-          </LinearLayout>
+          </FrameLayout>
           EOF_NOTLARIM
           mkdir -p "app/src/main/res/mipmap-anydpi-v26"
           cat > "app/src/main/res/mipmap-anydpi-v26/ic_launcher.xml" <<'EOF_NOTLARIM'
