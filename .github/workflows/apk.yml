@@ -111,6 +111,10 @@ jobs:
                 <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
                 <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_counters_info" />
               </receiver>
+              <receiver android:name=".MandalaWidget" android:exported="false" android:label="Notlarım: Mandala">
+                <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
+                <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_mandala_info" />
+              </receiver>
               <service android:name=".ListService" android:exported="false" android:permission="android.permission.BIND_REMOTEVIEWS" />
               <receiver android:name=".QuickWidget" android:exported="false" android:label="Notlarım: Hızlı ekle">
                 <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
@@ -148,6 +152,10 @@ jobs:
                       if (r != null) Toast.makeText(this, r, Toast.LENGTH_SHORT).show();
                       Store.updateAll(this);
                       Reminders.scheduleAsync(this);
+                  } else if ("mtick".equals(op)) {
+                      String r = Store.mtick(this, in.getStringExtra("tid"));
+                      if (r != null) Toast.makeText(this, r, Toast.LENGTH_SHORT).show();
+                      Store.updateAll(this);
                   } else if (path != null && in.getBooleanExtra("direct", false)) {
                       startActivity(new Intent(this, MainActivity.class).putExtra("tab", tab).putExtra("open", path).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
                   } else if (path != null) {
@@ -937,6 +945,13 @@ jobs:
                               for (Store.Counter k : Store.counters(c)) {
                                   Row r = new Row(); r.title = (k.pin ? "📌 " : "") + k.title; r.big = k.big; r.snip = k.sub; r.tab = "gorevler"; out.add(r);
                               }
+                          } else if (kind.equals("mandala")) {
+                              for (Store.MBlock bl : Store.mandala(c)) {
+                                  if (bl.items.isEmpty()) continue;
+                                  int dn = 0; for (Store.MItem it : bl.items) if (it.n > 0) dn++;
+                                  Row h = new Row(); h.head = true; h.title = bl.name + "   " + dn + "/" + bl.items.size(); h.tab = "mandala"; out.add(h);
+                                  for (Store.MItem it : bl.items) { Row r = new Row(); r.title = it.t; r.tid = it.id; r.pri = it.n > 0 ? 0 : 4; r.big = it.n > 1 ? "×" + it.n : ""; r.tab = "mandala"; out.add(r); }
+                              }
                           } else if (kind.equals("today")) {
                               String src = TodayWidget.src(c, wid), td = Store.today(), gm = TodayWidget.grp(c, wid), so = TodayWidget.sort(c, wid);
                               dark = TodayWidget.dark(c, wid); compact = TodayWidget.compact(c, wid); sc = sc * TodayWidget.size(c, wid);
@@ -993,7 +1008,7 @@ jobs:
                       RemoteViews v;
                       Intent fill = new Intent();
                       if (r.tab != null) fill.putExtra("tab", r.tab);
-                      if (r.head && kind.equals("today")) {
+                      if (r.head && (kind.equals("today") || kind.equals("mandala"))) {
                           v = new RemoteViews(c.getPackageName(), R.layout.w_thead);
                           v.setTextViewText(R.id.th_text, r.title);
                           v.setTextViewTextSize(R.id.th_text, TypedValue.COMPLEX_UNIT_SP, 14 * sc);
@@ -1004,6 +1019,23 @@ jobs:
                           v.setTextViewText(R.id.h_text, r.title);
                           v.setTextViewTextSize(R.id.h_text, TypedValue.COMPLEX_UNIT_SP, 13 * sc);
                           v.setOnClickFillInIntent(R.id.h_text, fill);
+                      } else if (kind.equals("mandala")) {
+                          v = new RemoteViews(c.getPackageName(), R.layout.w_task);
+                          boolean dn = r.pri == 0;
+                          SpannableString ms = new SpannableString(r.title == null ? "" : r.title);
+                          if (dn) ms.setSpan(new android.text.style.StrikethroughSpan(), 0, ms.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                          v.setTextViewText(R.id.k_text, ms);
+                          v.setImageViewResource(R.id.k_chk, dn ? R.drawable.chk_done : R.drawable.chk_p4);
+                          v.setViewVisibility(R.id.k_sub, View.GONE);
+                          v.setTextViewText(R.id.k_proj, r.big == null ? "" : r.big);
+                          v.setTextViewTextSize(R.id.k_text, TypedValue.COMPLEX_UNIT_SP, 15 * sc);
+                          v.setTextColor(R.id.k_text, dn ? 0xFF9A9A9A : 0xFF202020);
+                          float dd = c.getResources().getDisplayMetrics().density;
+                          v.setViewPadding(R.id.k_body, 0, Math.round(8 * dd), 0, Math.round(8 * dd));
+                          v.setViewPadding(R.id.k_chk, Math.round(16 * dd), Math.round(12 * dd), Math.round(14 * dd), Math.round(12 * dd));
+                          Intent tk = new Intent().putExtra("op", "mtick").putExtra("tid", r.tid);
+                          v.setOnClickFillInIntent(R.id.k_chk, tk);
+                          v.setOnClickFillInIntent(R.id.k_body, tk);
                       } else if (kind.equals("today")) {
                           v = new RemoteViews(c.getPackageName(), R.layout.w_task);
                           v.setTextViewText(R.id.k_text, r.title);
@@ -1311,6 +1343,47 @@ jobs:
                           nm.notify((int) (System.currentTimeMillis() % 100000), nb.build());
                       } catch (Exception e) { }
                   }
+              }
+          }
+          EOF_NOTLARIM
+          cat > "app/src/main/java/com/emre/notlarim/MandalaWidget.java" <<'EOF_NOTLARIM'
+          package com.emre.notlarim;
+
+          import android.appwidget.AppWidgetManager;
+          import android.appwidget.AppWidgetProvider;
+          import android.content.Context;
+          import android.content.Intent;
+          import android.net.Uri;
+          import android.widget.RemoteViews;
+
+          /** Ana ekranda Mandala: hedef blokları ve maddeleri, dokununca bugün için işaretlenir. */
+          public class MandalaWidget extends AppWidgetProvider {
+              static final String REF = "com.emre.notlarim.MREF";
+
+              @Override
+              public void onReceive(Context c, Intent i) {
+                  super.onReceive(c, i);
+                  if (REF.equals(i.getAction())) Store.updateAll(c);
+              }
+
+              @Override
+              public void onUpdate(Context c, AppWidgetManager m, int[] ids) {
+                  int done = 0, all = 0;
+                  try { for (Store.MBlock b : Store.mandala(c)) for (Store.MItem it : b.items) { all++; if (it.n > 0) done++; } } catch (Throwable e) {}
+                  for (int id : ids) {
+                      RemoteViews v = new RemoteViews(c.getPackageName(), R.layout.widget_mandala);
+                      v.setTextViewText(R.id.m_count, all == 0 ? "" : "Bugün " + done + "/" + all);
+                      v.setProgressBar(R.id.m_bar, Math.max(1, all), done, false);
+                      v.setOnClickPendingIntent(R.id.m_head, W.app(c, "mandala", 91));
+                      v.setOnClickPendingIntent(R.id.m_ref, W.bc(c, MandalaWidget.class, REF, 92, null));
+                      Intent si = new Intent(c, ListService.class).putExtra("kind", "mandala").putExtra("wid", id);
+                      si.setData(Uri.parse("notlarim://mandala/" + id));
+                      v.setRemoteAdapter(R.id.m_list, si);
+                      v.setEmptyView(R.id.m_list, R.id.m_empty);
+                      v.setPendingIntentTemplate(R.id.m_list, W.template(c, 7000 + id));
+                      m.updateAppWidget(id, v);
+                  }
+                  m.notifyAppWidgetViewDataChanged(ids, R.id.m_list);
               }
           }
           EOF_NOTLARIM
@@ -2131,6 +2204,63 @@ jobs:
                   return write(f, String.join("\n", L)) ? msg : "Kaydedilemedi";
               }
 
+              /* ---------- Mandala ---------- */
+              static class MItem { String id, t; int n; }
+              static class MBlock { String id, name; List<MItem> items = new ArrayList<>(); }
+              static List<MBlock> mandala(Context c) {
+                  List<MBlock> out = new ArrayList<>();
+                  String txt = read(new File(new File(root(c), "Mandala"), "Hedefler.md"));
+                  MBlock cur = null;
+                  Pattern hp = Pattern.compile("^##\\s+(.*?)(?:\\s+\\^([\\w-]+))?\\s*$"), ip = Pattern.compile("^\\s*- (?:\\[.\\]\\s*)?(.*?)(?:\\s+\\^([\\w-]+))?\\s*$");
+                  for (String l : txt.split("\n")) {
+                      Matcher h = hp.matcher(l);
+                      if (h.matches()) { cur = new MBlock(); cur.name = h.group(1); cur.id = h.group(2) != null ? h.group(2) : h.group(1); out.add(cur); continue; }
+                      Matcher m = ip.matcher(l);
+                      if (m.matches() && cur != null && !m.group(1).trim().isEmpty()) { MItem it = new MItem(); it.t = m.group(1); it.id = m.group(2) != null ? m.group(2) : cur.id + "-" + cur.items.size(); cur.items.add(it); }
+                  }
+                  java.util.Map<String, Integer> d = mlog(c, today());
+                  for (MBlock b : out) for (MItem it : b.items) { Integer v = d.get(it.id); it.n = v == null ? 0 : v; }
+                  return out;
+              }
+              static java.util.Map<String, Integer> mlog(Context c, String date) {
+                  java.util.Map<String, Integer> d = new java.util.LinkedHashMap<>();
+                  String txt = read(new File(new File(root(c), "Mandala/Kayıtlar"), date + ".md"));
+                  Pattern p = Pattern.compile("^\\s*- \\[(.)\\]\\s*(.*?)(?:\\s+\\(×(\\d+)\\))?\\s+\\^([\\w-]+)\\s*$");
+                  for (String l : txt.split("\n")) { Matcher m = p.matcher(l); if (m.matches()) d.put(m.group(4), m.group(1).equals(" ") ? 0 : (m.group(3) != null ? Integer.parseInt(m.group(3)) : 1)); }
+                  return d;
+              }
+              /** Widget'tan Mandala maddesini bugün için işaretler / geri alır. */
+              static String mtick(Context c, String id) {
+                  if (id == null) return null;
+                  String td = today();
+                  List<MBlock> bs = mandala(c);
+                  java.util.Map<String, Integer> d = mlog(c, td);
+                  int v = d.containsKey(id) ? d.get(id) : 0;
+                  d.put(id, v > 0 ? 0 : 1);
+                  StringBuilder sb = new StringBuilder("---\nid: m_c-" + td + "\ndate: " + td + "\nupdated: " + System.currentTimeMillis() + "\n---\n");
+                  java.util.Set<String> seen = new java.util.HashSet<>();
+                  String name = null;
+                  for (MBlock b : bs) {
+                      sb.append("## ").append(b.name).append("\n");
+                      for (MItem it : b.items) {
+                          seen.add(it.id); int n = d.containsKey(it.id) ? d.get(it.id) : 0;
+                          if (it.id.equals(id)) name = it.t;
+                          sb.append("- [").append(n > 0 ? "x" : " ").append("] ").append(it.t.replace("\n", " ")).append(n > 1 ? " (×" + n + ")" : "").append(" ^").append(it.id).append("\n");
+                      }
+                      sb.append("\n");
+                  }
+                  boolean other = false;
+                  for (java.util.Map.Entry<String, Integer> e : d.entrySet()) {
+                      if (seen.contains(e.getKey())) continue;
+                      if (!other) { sb.append("## Diğer\n"); other = true; }
+                      sb.append("- [").append(e.getValue() > 0 ? "x" : " ").append("] ").append(e.getKey()).append(e.getValue() > 1 ? " (×" + e.getValue() + ")" : "").append(" ^").append(e.getKey()).append("\n");
+                  }
+                  File f = new File(new File(root(c), "Mandala/Kayıtlar"), td + ".md");
+                  f.getParentFile().mkdirs();
+                  if (!write(f, sb.toString())) return "Kaydedilemedi";
+                  return v > 0 ? "Geri alındı" : "✓ " + (name == null ? "Yapıldı" : name);
+              }
+
               /* ---------- sayaçlar ---------- */
               static class Counter { String kind, title, date, next, what, big, sub; int ord; boolean pin; }
 
@@ -2561,12 +2691,12 @@ jobs:
 
               static void updateAll(Context c) {
                   AppWidgetManager m = AppWidgetManager.getInstance(c);
-                  for (Class<?> k : new Class<?>[]{TodayWidget.class, SearchWidget.class, CardWidget.class, CounterWidget.class}) {
+                  for (Class<?> k : new Class<?>[]{TodayWidget.class, SearchWidget.class, CardWidget.class, CounterWidget.class, MandalaWidget.class}) {
                       int[] ids = m.getAppWidgetIds(new ComponentName(c, k));
                       if (ids.length == 0) continue;
                       Intent i = new Intent(c, k).setAction(AppWidgetManager.ACTION_APPWIDGET_UPDATE).putExtra(AppWidgetManager.EXTRA_APPWIDGET_IDS, ids);
                       c.sendBroadcast(i);
-                      if (k == TodayWidget.class) m.notifyAppWidgetViewDataChanged(ids, R.id.t_list); else if (k == SearchWidget.class) m.notifyAppWidgetViewDataChanged(ids, R.id.s_list); else if (k == CounterWidget.class) m.notifyAppWidgetViewDataChanged(ids, R.id.c_list);
+                      if (k == TodayWidget.class) m.notifyAppWidgetViewDataChanged(ids, R.id.t_list); else if (k == SearchWidget.class) m.notifyAppWidgetViewDataChanged(ids, R.id.s_list); else if (k == CounterWidget.class) m.notifyAppWidgetViewDataChanged(ids, R.id.c_list); else if (k == MandalaWidget.class) m.notifyAppWidgetViewDataChanged(ids, R.id.m_list);
                   }
               }
           }
@@ -2654,6 +2784,12 @@ jobs:
           }
           EOF_NOTLARIM
           mkdir -p "app/src/main/res/drawable"
+          cat > "app/src/main/res/drawable/chk_done.xml" <<'EOF_NOTLARIM'
+          <vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24">
+            <path android:fillColor="#16A3B8" android:pathData="M12,2.8a9.2,9.2 0 1 0 0,18.4a9.2,9.2 0 1 0 0,-18.4z"/>
+            <path android:fillColor="#00000000" android:strokeColor="#FFFFFF" android:strokeWidth="2" android:strokeLineCap="round" android:strokeLineJoin="round" android:pathData="M7.8,12.3l2.8,2.8l5.6,-5.9"/>
+          </vector>
+          EOF_NOTLARIM
           cat > "app/src/main/res/drawable/chk_p1.xml" <<'EOF_NOTLARIM'
           <vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24">
             <path android:fillColor="#FCECEA" android:strokeColor="#D1453B" android:strokeWidth="1.6" android:pathData="M12,2.8a9.2,9.2 0 1 0 0,18.4a9.2,9.2 0 1 0 0,-18.4z"/>
@@ -2694,6 +2830,13 @@ jobs:
             <path android:fillColor="#FFFFFF" android:pathData="M38,30h32a4,4 0 0 1 4,4v40a4,4 0 0 1 -4,4h-32a4,4 0 0 1 -4,-4v-40a4,4 0 0 1 4,-4z"/>
             <path android:fillColor="#FF7F7F" android:pathData="M60,30h8v18l-4,-3l-4,3z"/>
             <path android:fillColor="#9B85F2" android:pathData="M44,58h20v3h-20z M44,65h14v3h-14z"/>
+          </vector>
+          EOF_NOTLARIM
+          cat > "app/src/main/res/drawable/m_logo.xml" <<'EOF_NOTLARIM'
+          <vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="26dp" android:height="26dp" android:viewportWidth="24" android:viewportHeight="24">
+            <path android:fillColor="#16A3B8" android:pathData="M5,2h14a3,3 0 0 1 3,3v14a3,3 0 0 1 -3,3H5a3,3 0 0 1 -3,-3V5a3,3 0 0 1 3,-3z"/>
+            <path android:fillColor="#FFFFFF" android:pathData="M6,6h3.4v3.4H6zM10.3,6h3.4v3.4h-3.4zM14.6,6H18v3.4h-3.4zM6,10.3h3.4v3.4H6zM14.6,10.3H18v3.4h-3.4zM6,14.6h3.4V18H6zM10.3,14.6h3.4V18h-3.4zM14.6,14.6H18V18h-3.4z"/>
+            <path android:fillColor="#FFD24D" android:pathData="M10.3,10.3h3.4v3.4h-3.4z"/>
           </vector>
           EOF_NOTLARIM
           cat > "app/src/main/res/drawable/t_add.xml" <<'EOF_NOTLARIM'
@@ -2858,6 +3001,30 @@ jobs:
                 android:textColor="#FFFFFF" android:textSize="13sp" android:shadowColor="#99000000" android:shadowRadius="3" android:shadowDy="1" android:maxLines="1"/>
           </LinearLayout>
           EOF_NOTLARIM
+          cat > "app/src/main/res/layout/widget_mandala.xml" <<'EOF_NOTLARIM'
+          <?xml version="1.0" encoding="utf-8"?>
+          <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android" android:layout_width="match_parent" android:layout_height="match_parent">
+            <ImageView android:layout_width="match_parent" android:layout_height="match_parent" android:src="@drawable/t_bg" android:scaleType="fitXY" android:contentDescription="@null"/>
+            <LinearLayout android:layout_width="match_parent" android:layout_height="match_parent" android:orientation="vertical">
+              <LinearLayout android:id="@+id/m_head" android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal" android:gravity="center_vertical"
+                  android:paddingStart="14dp" android:paddingEnd="6dp" android:paddingTop="10dp" android:paddingBottom="4dp">
+                <ImageView android:layout_width="26dp" android:layout_height="26dp" android:src="@drawable/m_logo" android:contentDescription="Mandala"/>
+                <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginStart="12dp"
+                    android:text="Mandala" android:textColor="#16A3B8" android:textSize="19sp" android:textStyle="bold"/>
+                <TextView android:id="@+id/m_count" android:layout_width="0dp" android:layout_weight="1" android:layout_height="wrap_content" android:layout_marginStart="10dp"
+                    android:textColor="#808080" android:textSize="14sp" android:maxLines="1"/>
+                <TextView android:id="@+id/m_ref" android:layout_width="40dp" android:layout_height="40dp" android:gravity="center" android:text="⟳" android:textColor="#808080" android:textSize="20sp"/>
+              </LinearLayout>
+              <ProgressBar android:id="@+id/m_bar" style="@android:style/Widget.ProgressBar.Horizontal" android:layout_width="match_parent" android:layout_height="4dp"
+                  android:layout_marginStart="14dp" android:layout_marginEnd="14dp" android:layout_marginBottom="4dp" android:max="1" android:progress="0" android:progressTint="#16A3B8" android:progressBackgroundTint="#3316A3B8"/>
+              <FrameLayout android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1">
+                <ListView android:id="@+id/m_list" android:layout_width="match_parent" android:layout_height="match_parent" android:divider="#26888888" android:dividerHeight="1dp"/>
+                <TextView android:id="@+id/m_empty" android:layout_width="match_parent" android:layout_height="match_parent" android:gravity="center" android:padding="16dp"
+                    android:textColor="#808080" android:textSize="14sp" android:text="Mandala hedeflerini uygulamada ekleyince burada görünür."/>
+              </FrameLayout>
+            </LinearLayout>
+          </FrameLayout>
+          EOF_NOTLARIM
           cat > "app/src/main/res/layout/widget_quick.xml" <<'EOF_NOTLARIM'
           <?xml version="1.0" encoding="utf-8"?>
           <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android" android:layout_width="match_parent" android:layout_height="match_parent"
@@ -2926,6 +3093,7 @@ jobs:
             <string name="w_today">Görevler: bugün ya da seçtiğin proje, tikleyebilirsin</string>
             <string name="w_search">Tüm uygulamalarda ara</string>
             <string name="w_cards">Defter kartlarını çalış</string>
+            <string name="w_mandala">Mandala hedeflerin: bugün yaptıklarını işaretle</string>
             <string name="w_counters">Doğum günü, yıldönümü ve geri sayım sayaçları</string>
             <string name="w_smartadd">Akıllı ekle: yazdığın şeyi doğru yere koyar</string>
             <string name="w_smartsearch">Akıllı ara: yazdıkça tüm notlarda sonuç</string>
@@ -2976,6 +3144,11 @@ jobs:
           <appwidget-provider xmlns:android="http://schemas.android.com/apk/res/android" android:minWidth="250dp" android:minHeight="110dp"
               android:targetCellWidth="4" android:targetCellHeight="2" android:resizeMode="horizontal|vertical" android:widgetCategory="home_screen"
               android:initialLayout="@layout/widget_counters" android:updatePeriodMillis="3600000" android:description="@string/w_counters"/>
+          EOF_NOTLARIM
+          cat > "app/src/main/res/xml/widget_mandala_info.xml" <<'EOF_NOTLARIM'
+          <appwidget-provider xmlns:android="http://schemas.android.com/apk/res/android" android:minWidth="250dp" android:minHeight="110dp"
+              android:targetCellWidth="4" android:targetCellHeight="3" android:resizeMode="horizontal|vertical" android:widgetCategory="home_screen"
+              android:initialLayout="@layout/widget_mandala" android:updatePeriodMillis="1800000" android:description="@string/w_mandala"/>
           EOF_NOTLARIM
           cat > "app/src/main/res/xml/widget_quick_info.xml" <<'EOF_NOTLARIM'
           <appwidget-provider xmlns:android="http://schemas.android.com/apk/res/android" android:minWidth="250dp" android:minHeight="50dp"
