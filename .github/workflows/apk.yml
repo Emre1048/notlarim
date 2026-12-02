@@ -631,7 +631,7 @@ jobs:
                   });
                   send.setOnClickListener(v -> go());
                   ed.setOnEditorActionListener((v, id, e) -> { if (id == EditorInfo.IME_ACTION_DONE || id == EditorInfo.IME_ACTION_SEARCH) { go(); return true; } return false; });
-                  if (mode.equals("ara")) { String q = getSharedPreferences("n", MODE_PRIVATE).getString("q", ""); ed.setText(q); ed.setSelection(q.length()); }
+                  // hızlı arama her açılışta boş başlar
                   ed.requestFocus();
               }
 
