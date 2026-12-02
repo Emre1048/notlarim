@@ -148,6 +148,8 @@ jobs:
                       if (r != null) Toast.makeText(this, r, Toast.LENGTH_SHORT).show();
                       Store.updateAll(this);
                       Reminders.scheduleAsync(this);
+                  } else if (path != null && in.getBooleanExtra("direct", false)) {
+                      startActivity(new Intent(this, MainActivity.class).putExtra("tab", tab).putExtra("open", path).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
                   } else if (path != null) {
                       startActivity(new Intent(this, NoteActivity.class).putExtras(in).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
                   } else {
@@ -701,11 +703,19 @@ jobs:
                       LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT); lp.bottomMargin = px(6);
                       TextView ti = new TextView(this); ti.setText(ListService.hl(x.title, q)); ti.setTextColor(INK); ti.setTextSize(15); ti.setTypeface(Typeface.DEFAULT_BOLD); ti.setMaxLines(2);
                       TextView sn = new TextView(this); sn.setText(ListService.hl((x.photo ? "📷 " : "") + x.snip, q)); sn.setTextColor(Color.parseColor("#555555")); sn.setTextSize(13); sn.setMaxLines(3);
-                      r.addView(ti); r.addView(sn);
+                      LinearLayout col = new LinearLayout(this); col.setOrientation(LinearLayout.VERTICAL);
+                      col.addView(ti); col.addView(sn);
+                      r.setOrientation(LinearLayout.HORIZONTAL); r.setGravity(Gravity.CENTER_VERTICAL);
+                      r.addView(col, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1));
+                      TextView ar = new TextView(this); ar.setText("›"); ar.setTextSize(24); ar.setTextColor(ACC); ar.setPadding(px(8), 0, 0, 0);
+                      r.addView(ar);
                       final Store.Hit hit = x;
+                      final float[] tx = {0};
+                      r.setOnTouchListener((v, e) -> { tx[0] = e.getX(); return false; });
                       r.setOnClickListener(v -> {
                           getSharedPreferences("n", MODE_PRIVATE).edit().putString("q", q).apply();
-                          startActivity(new Intent(this, NoteActivity.class).putExtra("path", hit.path).putExtra("tab", hit.tab).putExtra("q", q).putExtra("photo", hit.photo).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+                          boolean direct = tx[0] > v.getWidth() * 0.55f;
+                          startActivity(new Intent(this, NoteActivity.class).putExtra("path", hit.path).putExtra("tab", hit.tab).putExtra("q", q).putExtra("direct", direct).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
                           finish();
                       });
                       results.addView(r, lp);
@@ -1029,8 +1039,10 @@ jobs:
                           v.setTextViewText(R.id.i_snip, hl(r.snip, q));
                           v.setTextViewTextSize(R.id.i_title, TypedValue.COMPLEX_UNIT_SP, 14 * sc);
                           v.setTextViewTextSize(R.id.i_snip, TypedValue.COMPLEX_UNIT_SP, 12.5f * sc);
-                          if (r.path != null) fill.putExtra("path", r.path).putExtra("q", q).putExtra("photo", r.photo);
-                          v.setOnClickFillInIntent(R.id.i_root, fill);
+                          if (r.path != null) fill.putExtra("path", r.path).putExtra("q", q);
+                          Intent fr = new Intent(fill).putExtra("direct", true);
+                          v.setOnClickFillInIntent(R.id.i_left, fill);
+                          v.setOnClickFillInIntent(R.id.i_right, fr);
                       }
                       return v;
                   }
@@ -1329,7 +1341,7 @@ jobs:
                       finish();
                       return;
                   }
-                  if (getIntent().getBooleanExtra("photo", false)) {
+                  if (getIntent().getBooleanExtra("direct", false)) {
                       startActivity(new Intent(this, MainActivity.class).putExtra("tab", tab).putExtra("open", path).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
                       finish();
                       return;
@@ -2750,13 +2762,23 @@ jobs:
           EOF_NOTLARIM
           cat > "app/src/main/res/layout/w_item.xml" <<'EOF_NOTLARIM'
           <?xml version="1.0" encoding="utf-8"?>
-          <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android" android:id="@+id/i_root" android:layout_width="match_parent" android:layout_height="wrap_content"
-              android:orientation="vertical" android:layout_marginTop="5dp" android:padding="8dp" android:background="@drawable/w_row">
-            <TextView android:id="@+id/i_title" android:layout_width="match_parent" android:layout_height="wrap_content" android:textColor="#FFFFFF" android:textSize="14sp"
-                android:textStyle="bold" android:maxLines="2" android:ellipsize="end"/>
-            <TextView android:id="@+id/i_snip" android:layout_width="match_parent" android:layout_height="wrap_content" android:textColor="#CFC8E3" android:textSize="12.5sp"
-                android:maxLines="3" android:ellipsize="end" android:layout_marginTop="2dp"/>
-          </LinearLayout>
+          <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android" android:layout_width="match_parent" android:layout_height="wrap_content"
+              android:layout_marginTop="5dp" android:background="@drawable/w_row">
+            <LinearLayout android:id="@+id/i_root" android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal" android:padding="8dp">
+              <LinearLayout android:layout_width="0dp" android:layout_weight="1" android:layout_height="wrap_content" android:orientation="vertical">
+                <TextView android:id="@+id/i_title" android:layout_width="match_parent" android:layout_height="wrap_content" android:textColor="#FFFFFF" android:textSize="14sp"
+                    android:textStyle="bold" android:maxLines="2" android:ellipsize="end"/>
+                <TextView android:id="@+id/i_snip" android:layout_width="match_parent" android:layout_height="wrap_content" android:textColor="#CFC8E3" android:textSize="12.5sp"
+                    android:maxLines="3" android:ellipsize="end" android:layout_marginTop="2dp"/>
+              </LinearLayout>
+              <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_gravity="center_vertical" android:text="›" android:textColor="#9C8CF0"
+                  android:textSize="22sp" android:paddingStart="6dp"/>
+            </LinearLayout>
+            <LinearLayout android:layout_width="match_parent" android:layout_height="match_parent" android:orientation="horizontal">
+              <TextView android:id="@+id/i_left" android:layout_width="0dp" android:layout_weight="55" android:layout_height="match_parent"/>
+              <TextView android:id="@+id/i_right" android:layout_width="0dp" android:layout_weight="45" android:layout_height="match_parent"/>
+            </LinearLayout>
+          </FrameLayout>
           EOF_NOTLARIM
           cat > "app/src/main/res/layout/w_task.xml" <<'EOF_NOTLARIM'
           <?xml version="1.0" encoding="utf-8"?>
