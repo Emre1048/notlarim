@@ -191,6 +191,7 @@ jobs:
               protected void onCreate(Bundle b) {
                   super.onCreate(b);
                   if (b != null && b.getString("shot") != null) { shot = Uri.parse(b.getString("shot")); return; }
+                  if (getIntent().getBooleanExtra("gallery", false)) { startActivityForResult(new Intent(Intent.ACTION_GET_CONTENT).setType("image/*").addCategory(Intent.CATEGORY_OPENABLE), 2); return; }
                   try {
                       ContentValues cv = new ContentValues();
                       cv.put(MediaStore.Images.Media.DISPLAY_NAME, "notlarim_" + System.currentTimeMillis() + ".jpg");
@@ -226,9 +227,11 @@ jobs:
                           while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
                       }
                       cleanup();
-                      final File note = Store.unique(new File(root, "Pano"), "Foto " + ts);
+                      String tx1 = getIntent().getStringExtra("text") == null ? "" : getIntent().getStringExtra("text").trim();
+                      final File note = Store.unique(new File(root, "Pano"), tx1.isEmpty() ? "Foto " + ts : Store.safe(tx1.split("\n")[0]));
                       final String embed = "![[ekler/" + id + "]]";
-                      if (!Store.write(note, embed + "\n")) throw new Exception("yazılamadı");
+                      String txt0 = getIntent().getStringExtra("text") == null ? "" : getIntent().getStringExtra("text").trim();
+                      if (!Store.write(note, (txt0.isEmpty() ? "" : txt0 + "\n\n") + embed + "\n")) throw new Exception("yazılamadı");
                       Toast.makeText(this, "Pano'ya eklendi, yazı okunuyor…", Toast.LENGTH_SHORT).show();
                       BitmapFactory.Options op = new BitmapFactory.Options(); op.inSampleSize = 2;
                       Bitmap bm = BitmapFactory.decodeFile(img.getAbsolutePath(), op);
@@ -237,7 +240,7 @@ jobs:
                       TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS).process(InputImage.fromBitmap(bm, 0))
                               .addOnSuccessListener(t -> {
                                   String txt = t.getText() == null ? "" : t.getText().replace("%%", "%").replaceAll("\\s+", " ").trim();
-                                  if (!txt.isEmpty()) Store.write(note, embed + " %%ocr: " + txt + "%%\n");
+                                  if (!txt.isEmpty()) { String cur = Store.read(note); Store.write(note, cur.replace(embed + "\n", embed + " %%ocr: " + txt + "%%\n")); }
                                   Store.updateAll(app);
                               })
                               .addOnFailureListener(e -> Store.updateAll(app));
@@ -539,7 +542,7 @@ jobs:
 
           /** Ana ekranda alttan açılan beyaz panel (Todoist gibi): akıllı ekleme ve canlı arama. Sayfa değişmez. */
           public class InputActivity extends Activity {
-              float dp; String mode; EditText ed; TextView prev, send; LinearLayout chips, tokens, results; ScrollView resScroll;
+              float dp; String mode; EditText ed; TextView prev, send, cam; LinearLayout chips, tokens, results; ScrollView resScroll;
               Store.Idx idx; final Handler h = new Handler(Looper.getMainLooper()); Runnable pending; int gen = 0;
               static final String[][] MODES = {{"oto", "✦ Otomatik"}, {"not", "Not"}, {"gorev", "Görev"}, {"gunluk", "Günlük"}, {"defter", "Defter"}};
               static final int ACC = Color.parseColor("#DC4C3E"), INK = Color.parseColor("#202020"), MUT = Color.parseColor("#808080");
@@ -602,6 +605,12 @@ jobs:
                   chips = new LinearLayout(this); chips.setOrientation(LinearLayout.HORIZONTAL);
                   hs.addView(chips);
                   row.addView(hs, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1));
+                  cam = new TextView(this); cam.setText("📷"); cam.setTextSize(20); cam.setGravity(Gravity.CENTER);
+                  cam.setBackground(round(Color.parseColor("#F2F2F2"), 16));
+                  LinearLayout.LayoutParams cl = new LinearLayout.LayoutParams(px(52), px(52)); cl.leftMargin = px(6);
+                  row.addView(cam, cl);
+                  cam.setOnClickListener(v -> { startActivity(new Intent(this, CaptureActivity.class).putExtra("text", ed.getText().toString()).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); finish(); });
+                  cam.setOnLongClickListener(v -> { startActivity(new Intent(this, CaptureActivity.class).putExtra("gallery", true).putExtra("text", ed.getText().toString()).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); finish(); return true; });
                   send = new TextView(this); send.setText("➤"); send.setTextSize(20); send.setTextColor(Color.WHITE); send.setGravity(Gravity.CENTER);
                   send.setBackground(round(Color.parseColor("#3D4A63"), 16));
                   LinearLayout.LayoutParams sl = new LinearLayout.LayoutParams(px(56), px(52)); sl.leftMargin = px(8);
@@ -644,6 +653,7 @@ jobs:
                   ed.setHint(ara ? "Ne arıyorsun?" : m.equals("oto") ? "Yaz — nereye gideceğine ben karar veririm" : m.equals("gorev") ? "Görev ismi (yarın 14:30 p1 #proje)" : m.equals("gunluk") ? "Bugün neler oldu?" : m.equals("defter") ? "Defter › bugün (her satır bir madde)" : "Not (@başlık ile o nota ekle)");
                   ed.setImeOptions(ara ? EditorInfo.IME_ACTION_SEARCH : EditorInfo.IME_ACTION_DONE);
                   send.setText(ara ? "🔍" : "➤");
+                  cam.setVisibility(ara ? View.GONE : View.VISIBLE);
                   resScroll.setVisibility(ara ? View.VISIBLE : View.GONE);
                   refresh();
               }
@@ -695,7 +705,7 @@ jobs:
                       final Store.Hit hit = x;
                       r.setOnClickListener(v -> {
                           getSharedPreferences("n", MODE_PRIVATE).edit().putString("q", q).apply();
-                          startActivity(new Intent(this, NoteActivity.class).putExtra("path", hit.path).putExtra("tab", hit.tab).putExtra("q", q).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+                          startActivity(new Intent(this, NoteActivity.class).putExtra("path", hit.path).putExtra("tab", hit.tab).putExtra("q", q).putExtra("photo", hit.photo).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
                           finish();
                       });
                       results.addView(r, lp);
@@ -872,7 +882,7 @@ jobs:
               }
 
               /** Liste satırı: başlık (h) ya da sonuç. */
-              static class Row { boolean head; String title, snip, path, tab, file, tid, line, big, col; int pri = 4; }
+              static class Row { boolean head, photo; String title, snip, path, tab, file, tid, line, big, col; int pri = 4; }
 
               static CharSequence hl(String s, String q) {
                   if (s == null) return "";
@@ -958,7 +968,7 @@ jobs:
                                       hr.title = h.app.toUpperCase(Store.TR) + "  ·  " + cnt[Math.min(Store.idx(h.app), Store.ORDER.length)];
                                       out.add(hr); app = h.app;
                                   }
-                                  Row r = new Row(); r.title = h.title; r.snip = (h.photo ? "📷 " : "") + h.snip; r.path = h.path; r.tab = h.tab;
+                                  Row r = new Row(); r.title = h.title; r.snip = (h.photo ? "📷 " : "") + h.snip; r.path = h.path; r.tab = h.tab; r.photo = h.photo;
                                   out.add(r);
                               }
                           }
@@ -1019,7 +1029,7 @@ jobs:
                           v.setTextViewText(R.id.i_snip, hl(r.snip, q));
                           v.setTextViewTextSize(R.id.i_title, TypedValue.COMPLEX_UNIT_SP, 14 * sc);
                           v.setTextViewTextSize(R.id.i_snip, TypedValue.COMPLEX_UNIT_SP, 12.5f * sc);
-                          if (r.path != null) fill.putExtra("path", r.path).putExtra("q", q);
+                          if (r.path != null) fill.putExtra("path", r.path).putExtra("q", q).putExtra("photo", r.photo);
                           v.setOnClickFillInIntent(R.id.i_root, fill);
                       }
                       return v;
@@ -1319,6 +1329,11 @@ jobs:
                       finish();
                       return;
                   }
+                  if (getIntent().getBooleanExtra("photo", false)) {
+                      startActivity(new Intent(this, MainActivity.class).putExtra("tab", tab).putExtra("open", path).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+                      finish();
+                      return;
+                  }
                   File f = new File(path == null ? "" : path);
                   String raw = Store.read(f), body = Store.stripFm(raw).replaceAll("\\s\\^[a-z0-9-]{4,}(?=\\n|$)", "").replaceAll("!\\[\\[[^\\]]*\\]\\]\\s*", "").replaceAll("<!--.*?-->", "").replaceAll("%%ocr: ?", "\n📷 Fotoğraftaki yazı: ").replace("%%", "");
                   String ft = Store.fmTitle(raw), title = ft != null && !ft.isEmpty() ? ft : f.getName().replaceAll("\\.md$", "");
@@ -1336,6 +1351,31 @@ jobs:
                   TextView h = new TextView(this);
                   h.setText(ListService.hl(title, q)); h.setTextColor(Color.WHITE); h.setTextSize(19); h.setPadding(0, 0, 0, (int) (8 * dp));
                   box.addView(h);
+                  // fotoğraflar: küçük resimler, dokununca notu uygulamada açar
+                  java.util.List<String> imgs = new java.util.ArrayList<>();
+                  java.util.regex.Matcher im = java.util.regex.Pattern.compile("!\\[\\[([^\\]|]+)").matcher(raw);
+                  while (im.find()) imgs.add(im.group(1).trim());
+                  if (!imgs.isEmpty()) {
+                      android.widget.HorizontalScrollView hs = new android.widget.HorizontalScrollView(this);
+                      LinearLayout ir = new LinearLayout(this);
+                      for (String rel : imgs) {
+                          File imf = new File(Store.root(this), rel.startsWith("ekler/") ? rel : "ekler/" + new File(rel).getName());
+                          android.graphics.BitmapFactory.Options o = new android.graphics.BitmapFactory.Options(); o.inJustDecodeBounds = true;
+                          android.graphics.BitmapFactory.decodeFile(imf.getAbsolutePath(), o);
+                          int s = 1; while (o.outWidth / s > 600 || o.outHeight / s > 600) s *= 2;
+                          o = new android.graphics.BitmapFactory.Options(); o.inSampleSize = s;
+                          android.graphics.Bitmap bm = android.graphics.BitmapFactory.decodeFile(imf.getAbsolutePath(), o);
+                          if (bm == null) continue;
+                          android.widget.ImageView iv = new android.widget.ImageView(this);
+                          iv.setImageBitmap(bm); iv.setScaleType(android.widget.ImageView.ScaleType.CENTER_CROP);
+                          iv.setClipToOutline(true);
+                          GradientDrawable ib = new GradientDrawable(); ib.setCornerRadius(12 * dp); iv.setBackground(ib);
+                          LinearLayout.LayoutParams il = new LinearLayout.LayoutParams((int) (150 * dp), (int) (150 * dp)); il.rightMargin = (int) (8 * dp);
+                          iv.setOnClickListener(v -> { startActivity(new Intent(this, MainActivity.class).putExtra("tab", tab).putExtra("open", path).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); finish(); });
+                          ir.addView(iv, il);
+                      }
+                      if (ir.getChildCount() > 0) { hs.addView(ir); LinearLayout.LayoutParams hl = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT); hl.bottomMargin = (int) (10 * dp); box.addView(hs, hl); }
+                  }
                   ScrollView sv = new ScrollView(this);
                   TextView t = new TextView(this);
                   t.setText(body.trim().isEmpty() ? "(boş not)" : ListService.hl(body.trim(), q)); t.setTextColor(Color.parseColor("#E9E4F5")); t.setTextSize(15); t.setTextIsSelectable(true);
