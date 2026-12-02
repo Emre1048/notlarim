@@ -577,7 +577,7 @@ jobs:
                       }
                       if (t.trim().isEmpty()) { finish(); return; }
                       boolean r = mode.equals("gorev") ? Store.addTask(this, t) : mode.equals("gunluk") ? Store.addJournal(this, t) : mode.equals("defter") ? Store.addDefter(this, t) : Store.addNote(this, t);
-                      Toast.makeText(this, r ? (Store.lastMsg != null && mode.equals("not") ? Store.lastMsg : "Kaydedildi") : "Kaydedilemedi: önce uygulamayı açıp dosya izni ver", Toast.LENGTH_SHORT).show();
+                      Toast.makeText(this, r ? (Store.lastMsg != null && (mode.equals("not") || mode.equals("gorev")) ? Store.lastMsg : "Kaydedildi") : "Kaydedilemedi: önce uygulamayı açıp dosya izni ver", Toast.LENGTH_SHORT).show();
                       Store.updateAll(this);
                       finish();
                   };
@@ -1653,6 +1653,7 @@ jobs:
                       String before = text.substring(0, text.indexOf(url)).trim();
                       if (!before.isEmpty() && before.length() < 120 && !before.contains("\n")) { title = before.replaceAll("[\\s:–-]+$", ""); text = text.substring(text.indexOf(url)).trim(); }
                   }
+                  title = title.replaceAll("^[\\s\"“”'‘’«»]+|[\\s\"“”'‘’«»]+$", "");
                   if (title.equals(url)) title = "";
                   // fotoğrafları kopyala
                   List<String> embeds = new ArrayList<>();
@@ -1960,23 +1961,81 @@ jobs:
                   return write(unique(new File(root(c), "Günlük"), name), text.trim() + "\n");
               }
 
+              static final String[] AYLAR = {"ocak", "şubat", "mart", "nisan", "mayıs", "haziran", "temmuz", "ağustos", "eylül", "ekim", "kasım", "aralık"};
+
+              /** Widget'tan görev: "yarın 14:30 diş hekimi p1 #İş her hafta" gibi doğal dili anlar. */
               static boolean addTask(Context c, String text) {
-                  String t = " " + text.trim().replace('\n', ' ') + " ", date = null, time = null;
+                  lastMsg = null;
+                  String t = " " + text.trim().replace('\n', ' ') + " ", date = null, time = null, rec = null, proj = null;
+                  int pri = 4;
+                  Matcher m;
+                  // öncelik: p1 p2 p3 (ya da !1 !2 !3)
+                  m = Pattern.compile("(?i)\\s[p!]([1-4])(?=\\s)").matcher(t);
+                  if (m.find()) { pri = Integer.parseInt(m.group(1)); t = t.substring(0, m.start()) + " " + t.substring(m.end()); }
+                  // proje: #Proje
+                  m = Pattern.compile("\\s#([\\p{L}\\p{N}_-]+)(?=\\s)").matcher(t);
+                  if (m.find()) { proj = m.group(1); t = t.substring(0, m.start()) + " " + t.substring(m.end()); }
                   String low = t.toLowerCase(TR);
-                  if (low.contains(" bugün ")) { date = today(); t = t.replaceAll("(?i) bugün ", " "); }
-                  else if (low.contains(" yarın ")) { date = day(1); t = t.replaceAll("(?i) yarın ", " "); }
-                  Matcher m = Pattern.compile("\\s(?:saat\\s+)?(\\d{1,2})[:.](\\d{2})(?:'?[dt][ae])?\\s").matcher(t);
+                  // tekrar
+                  m = Pattern.compile("\\s(her gün|her hafta|her ay|her yıl|hafta içi|her (\\d+) (gün|hafta|ay|yıl)|her (pazartesi|salı|çarşamba|perşembe|cuma|cumartesi|pazar))(?=\\s)").matcher(low);
+                  if (m.find()) { rec = m.group(1); t = t.substring(0, m.start()) + " " + t.substring(m.end()); low = t.toLowerCase(TR); }
+                  // tarih
+                  String[][] rel = {{"bugün", "0"}, {"yarın", "1"}, {"öbür gün", "2"}, {"haftaya", "7"}};
+                  for (String[] r : rel) {
+                      int k = low.indexOf(" " + r[0] + " ");
+                      if (k >= 0) { date = day(Integer.parseInt(r[1])); t = t.substring(0, k) + " " + t.substring(k + r[0].length() + 1); low = t.toLowerCase(TR); break; }
+                  }
+                  if (date == null) {
+                      m = Pattern.compile("\\s(\\d{1,2})\\s(ocak|şubat|mart|nisan|mayıs|haziran|temmuz|ağustos|eylül|ekim|kasım|aralık)(?:\\s(\\d{4}))?(?=\\s)").matcher(low);
+                      if (m.find()) {
+                          Calendar d = Calendar.getInstance(); d.set(Calendar.HOUR_OF_DAY, 0); d.set(Calendar.MINUTE, 0); d.set(Calendar.SECOND, 0); d.set(Calendar.MILLISECOND, 0);
+                          int mo = java.util.Arrays.asList(AYLAR).indexOf(m.group(2));
+                          Calendar today0 = (Calendar) d.clone();
+                          d.set(m.group(3) != null ? Integer.parseInt(m.group(3)) : d.get(Calendar.YEAR), mo, Integer.parseInt(m.group(1)));
+                          if (m.group(3) == null && d.before(today0)) d.add(Calendar.YEAR, 1);
+                          date = new SimpleDateFormat("yyyy-MM-dd", Locale.US).format(d.getTime());
+                          t = t.substring(0, m.start()) + " " + t.substring(m.end());
+                          low = t.toLowerCase(TR);
+                      }
+                  }
+                  if (date == null) {
+                      m = Pattern.compile("\\s(pazartesi|salı|çarşamba|perşembe|cuma|cumartesi|pazar)(?:ya|ye|[ıiuü]?(?:n[ae])?)?(?=\\s)").matcher(low);
+                      if (m.find()) {
+                          int w = java.util.Arrays.asList(WD).indexOf(m.group(1));
+                          Calendar d = Calendar.getInstance();
+                          do d.add(Calendar.DATE, 1); while (d.get(Calendar.DAY_OF_WEEK) != w + 1);
+                          date = new SimpleDateFormat("yyyy-MM-dd", Locale.US).format(d.getTime());
+                          t = t.substring(0, m.start()) + " " + t.substring(m.end());
+                      }
+                  }
+                  // saat
+                  m = Pattern.compile("(?i)\\s(?:saat\\s+)?(\\d{1,2})[:.](\\d{2})(?:'?[dt][ae])?(?=\\s)").matcher(t);
                   if (m.find()) { time = String.format(Locale.US, "%02d:%s", Integer.parseInt(m.group(1)), m.group(2)); t = t.substring(0, m.start()) + " " + t.substring(m.end()); }
                   else {
-                      m = Pattern.compile("\\s(?:saat\\s+)?(\\d{1,2})'[dt][ae]\\s").matcher(t);
+                      m = Pattern.compile("(?i)\\s(?:saat\\s+)?(\\d{1,2})'?[dt][ae](?=\\s)").matcher(t);
                       if (m.find()) { int h = Integer.parseInt(m.group(1)); if (h >= 1 && h < 7) h += 12; time = String.format(Locale.US, "%02d:00", h); t = t.substring(0, m.start()) + " " + t.substring(m.end()); }
                   }
-                  if (time != null && date == null) date = today();
-                  String line = "- [ ] " + t.trim().replaceAll("\\s+", " ") + (date != null ? " 📅 " + date : "") + (time != null ? " ⏰ " + time : "") + " ➕ " + today();
-                  File f = new File(new File(root(c), "Görevler"), "Gelen Kutusu.md");
+                  if (time != null && date == null) {
+                      Calendar n = Calendar.getInstance(); String[] hm = time.split(":");
+                      date = Integer.parseInt(hm[0]) * 60 + Integer.parseInt(hm[1]) <= n.get(Calendar.HOUR_OF_DAY) * 60 + n.get(Calendar.MINUTE) ? day(1) : today();
+                  }
+                  if (rec != null && date == null) date = today();
+                  String title = t.trim().replaceAll("\\s+", " ");
+                  if (title.isEmpty()) return false;
+                  String file = "Gelen Kutusu";
+                  if (proj != null) {
+                      file = proj;
+                      for (String p : projects(c)) if (p.toLowerCase(TR).replaceAll("\\s+", "").equals(proj.toLowerCase(TR))) { file = p; break; }
+                  }
+                  String id = Long.toString(System.currentTimeMillis(), 36) + Integer.toString((int) (Math.random() * 1296), 36);
+                  String line = "- [ ] " + title + (date != null ? " 📅 " + date : "") + (time != null ? " ⏰ " + time : "") + (rec != null ? " 🔁 " + rec : "")
+                          + (pri == 1 ? " 🔺" : pri == 2 ? " ⏫" : pri == 3 ? " 🔼" : "") + " ➕ " + today() + " ^" + id;
+                  File f = new File(new File(root(c), "Görevler"), file + ".md");
                   String cur = read(f);
-                  if (cur.isEmpty()) cur = "# Gelen Kutusu\n\n";
+                  if (cur.isEmpty()) cur = "# " + file + "\n\n";
                   if (!cur.endsWith("\n")) cur += "\n";
+                  String[] dl = dueLabel(date, time);
+                  lastMsg = "Görev eklendi" + (dl != null ? " · " + dl[0] : "") + (pri < 4 ? " · P" + pri : "") + (!file.equals("Gelen Kutusu") ? " · #" + file : "");
                   return write(f, cur + line + "\n");
               }
 
