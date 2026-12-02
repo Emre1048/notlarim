@@ -946,12 +946,17 @@ jobs:
                                   Row r = new Row(); r.title = (k.pin ? "📌 " : "") + k.title; r.big = k.big; r.snip = k.sub; r.tab = "gorevler"; out.add(r);
                               }
                           } else if (kind.equals("mandala")) {
+                              List<Row> done = new ArrayList<>();
                               for (Store.MBlock bl : Store.mandala(c)) {
                                   if (bl.items.isEmpty()) continue;
                                   int dn = 0; for (Store.MItem it : bl.items) if (it.n > 0) dn++;
-                                  Row h = new Row(); h.head = true; h.title = bl.name + "   " + dn + "/" + bl.items.size(); h.tab = "mandala"; out.add(h);
-                                  for (Store.MItem it : bl.items) { Row r = new Row(); r.title = it.t; r.tid = it.id; r.pri = it.n > 0 ? 0 : 4; r.big = it.n > 1 ? "×" + it.n : ""; r.tab = "mandala"; out.add(r); }
+                                  if (dn < bl.items.size()) { Row h = new Row(); h.head = true; h.title = bl.name + "   " + dn + "/" + bl.items.size(); h.tab = "mandala"; out.add(h); }
+                                  for (Store.MItem it : bl.items) {
+                                      Row r = new Row(); r.title = it.t; r.tid = it.id; r.pri = it.n > 0 ? 0 : 4; r.big = it.n > 1 ? "×" + it.n : bl.name; r.tab = "mandala";
+                                      if (it.n > 0) done.add(r); else { r.big = ""; out.add(r); }
+                                  }
                               }
+                              if (!done.isEmpty()) { Row h = new Row(); h.head = true; h.title = "✓ Bugün yapıldı   " + done.size(); h.tab = "mandala"; out.add(h); out.addAll(done); }
                           } else if (kind.equals("today")) {
                               String src = TodayWidget.src(c, wid), td = Store.today(), gm = TodayWidget.grp(c, wid), so = TodayWidget.sort(c, wid);
                               dark = TodayWidget.dark(c, wid); compact = TodayWidget.compact(c, wid); sc = sc * TodayWidget.size(c, wid);
