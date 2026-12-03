@@ -71,6 +71,7 @@ jobs:
               <activity android:name=".InputActivity" android:exported="false" android:theme="@style/Alt" android:excludeFromRecents="true" android:taskAffinity=".giris"
                   android:windowSoftInputMode="stateAlwaysVisible|adjustResize" />
               <activity android:name=".NoteActivity" android:exported="false" android:theme="@style/Alt" android:excludeFromRecents="true" android:taskAffinity=".not" />
+              <activity android:name=".DeckActivity" android:exported="false" android:theme="@android:style/Theme.Translucent.NoTitleBar" android:excludeFromRecents="true" android:taskAffinity=".sec" />
               <activity android:name=".PickActivity" android:exported="false" android:theme="@android:style/Theme.Material.Light.NoActionBar" android:excludeFromRecents="true" android:taskAffinity=".sec" />
               <activity android:name=".CaptureActivity" android:exported="false" android:theme="@style/Alt" android:excludeFromRecents="true" android:taskAffinity=".yakala" />
               <activity android:name=".ShareActivity" android:exported="true" android:label="Pano'ya ekle" android:theme="@android:style/Theme.Translucent.NoTitleBar"
@@ -111,6 +112,7 @@ jobs:
                 <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
                 <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_counters_info" />
               </receiver>
+              <receiver android:name=".CardNotify" android:exported="false" />
               <receiver android:name=".MandalaWidget" android:exported="false" android:label="Notlarım: Mandala">
                 <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
                 <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_mandala_info" />
@@ -266,6 +268,151 @@ jobs:
               }
           }
           EOF_NOTLARIM
+          cat > "app/src/main/java/com/emre/notlarim/CardNotify.java" <<'EOF_NOTLARIM'
+          package com.emre.notlarim;
+
+          import android.app.AlarmManager;
+          import android.app.Notification;
+          import android.app.NotificationChannel;
+          import android.app.NotificationManager;
+          import android.app.PendingIntent;
+          import android.appwidget.AppWidgetManager;
+          import android.content.BroadcastReceiver;
+          import android.content.ComponentName;
+          import android.content.Context;
+          import android.content.Intent;
+          import android.content.SharedPreferences;
+          import android.os.Build;
+
+          import java.util.ArrayList;
+          import java.util.Calendar;
+          import java.util.Collections;
+          import java.util.List;
+
+          /** Belirli aralıklarla rastgele kart(lar)ı bildirim olarak sorar: önce soru, "Cevap" ile cevap, sonra puan. */
+          public class CardNotify extends BroadcastReceiver {
+              static final String FIRE = "com.emre.notlarim.KART_BILDIR", ANS = "com.emre.notlarim.KART_CEVAP", GR = "com.emre.notlarim.KART_NOT";
+              static final int[] GV = {0, 2, 3};
+              static final String[] GL = {"Tekrar", "İyi", "Kolay"};
+
+              static SharedPreferences sp(Context c) { return c.getSharedPreferences("n", Context.MODE_PRIVATE); }
+              static boolean on(Context c) { return sp(c).getBoolean("cn_on", false); }
+              static int every(Context c) { return sp(c).getInt("cn_min", 30); }
+              static int count(Context c) { return sp(c).getInt("cn_n", 1); }
+              static int from(Context c) { return sp(c).getInt("cn_from", 8); }
+              static int to(Context c) { return sp(c).getInt("cn_to", 23); }
+
+              static PendingIntent firePi(Context c) {
+                  return PendingIntent.getBroadcast(c, 88, new Intent(c, CardNotify.class).setAction(FIRE), PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+              }
+
+              /** Gece saatlerine denk gelirse sabaha kaydırır. */
+              static long fit(Context c, long t) {
+                  Calendar k = Calendar.getInstance(); k.setTimeInMillis(t);
+                  int h = k.get(Calendar.HOUR_OF_DAY), f = from(c), e = to(c);
+                  if (h >= f && h < e) return t;
+                  if (h >= e) k.add(Calendar.DAY_OF_MONTH, 1);
+                  k.set(Calendar.HOUR_OF_DAY, f); k.set(Calendar.MINUTE, 0); k.set(Calendar.SECOND, 0);
+                  return k.getTimeInMillis();
+              }
+
+              /** Ayar değişince: sayacı baştan başlatır. */
+              static void reset(Context c) {
+                  sp(c).edit().putLong("cn_next", on(c) ? fit(c, System.currentTimeMillis() + every(c) * 60000L) : 0).apply();
+                  schedule(c);
+              }
+
+              static void schedule(Context c) {
+                  try {
+                      AlarmManager am = (AlarmManager) c.getSystemService(Context.ALARM_SERVICE);
+                      PendingIntent p = firePi(c);
+                      am.cancel(p);
+                      if (!on(c)) return;
+                      long now = System.currentTimeMillis(), nx = sp(c).getLong("cn_next", 0);
+                      if (nx <= now) { nx = fit(c, now + every(c) * 60000L); sp(c).edit().putLong("cn_next", nx).apply(); }
+                      am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, nx, p);
+                  } catch (Throwable e) { }
+              }
+
+              static void channel(Context c) {
+                  if (Build.VERSION.SDK_INT >= 26) {
+                      NotificationManager nm = c.getSystemService(NotificationManager.class);
+                      if (nm.getNotificationChannel("kartlar") == null)
+                          nm.createNotificationChannel(new NotificationChannel("kartlar", "Kart soruları", NotificationManager.IMPORTANCE_DEFAULT));
+                  }
+              }
+
+              static PendingIntent bc(Context c, String act, int code, Cards.Card k, int nid, int g) {
+                  Intent i = new Intent(c, CardNotify.class).setAction(act).putExtra("path", k.file.getAbsolutePath()).putExtra("id", k.id).putExtra("nid", nid).putExtra("g", g);
+                  return PendingIntent.getBroadcast(c, code, i, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+              }
+
+              static void post(Context c, Cards.Card k, int nid, boolean answer) {
+                  channel(c);
+                  Notification.Builder nb = Build.VERSION.SDK_INT >= 26 ? new Notification.Builder(c, "kartlar") : new Notification.Builder(c);
+                  String q = k.front.isEmpty() ? "(boş kart)" : k.front;
+                  String body = answer ? q + "\n\n💡 " + (k.back.isEmpty() ? "(cevap yok)" : k.back) : "Cevabı görmek için dokun";
+                  nb.setSmallIcon(android.R.drawable.ic_menu_help).setContentTitle(answer ? "🃏 " + k.page : "🃏 " + q).setContentText(answer ? (k.back.isEmpty() ? q : k.back) : body)
+                          .setStyle(new Notification.BigTextStyle().bigText(body)).setAutoCancel(!answer).setOnlyAlertOnce(true).setSubText(k.page);
+                  if (!answer) {
+                      nb.setContentIntent(bc(c, ANS, nid * 10, k, nid, 0));
+                      nb.addAction(new Notification.Action.Builder(android.R.drawable.ic_menu_view, "Cevabı göster", bc(c, ANS, nid * 10 + 1, k, nid, 0)).build());
+                  } else {
+                      for (int g = 0; g < 3; g++) nb.addAction(new Notification.Action.Builder(android.R.drawable.ic_menu_edit, GL[g], bc(c, GR, nid * 10 + 2 + g, k, nid, GV[g])).build());
+                  }
+                  ((NotificationManager) c.getSystemService(Context.NOTIFICATION_SERVICE)).notify(nid, nb.build());
+              }
+
+              /** Seçili desteden rastgele n kart (deste boşsa / bugün bekleyen yoksa tüm kartlardan). */
+              static List<Cards.Card> pickRandom(Context c, int n) {
+                  List<Cards.Card> pool = new ArrayList<>(Cards.queue(c));
+                  if (pool.isEmpty()) pool = new ArrayList<>(Cards.all(c));
+                  Collections.shuffle(pool);
+                  return pool.subList(0, Math.min(n, pool.size()));
+              }
+
+              static void fireNow(Context c) {
+                  List<Cards.Card> ks = pickRandom(c, count(c));
+                  int i = 0;
+                  for (Cards.Card k : ks) post(c, k, 9100 + i++, false);
+              }
+
+              static Cards.Card find(Context c, String path, String id) {
+                  for (Cards.Card k : Cards.all(c)) if (k.id.equals(id) && k.file.getAbsolutePath().equals(path)) return k;
+                  return null;
+              }
+
+              @Override
+              public void onReceive(Context c, Intent in) {
+                  final PendingResult pr = goAsync();
+                  final Context a = c.getApplicationContext();
+                  final String act = in.getAction();
+                  new Thread(() -> {
+                      try {
+                          if (FIRE.equals(act)) {
+                              sp(a).edit().putLong("cn_next", 0).apply();
+                              long now = System.currentTimeMillis();
+                              if (on(a) && fit(a, now) == now) fireNow(a);
+                              schedule(a);
+                          } else if (ANS.equals(act) || GR.equals(act)) {
+                              Cards.Card k = find(a, in.getStringExtra("path"), in.getStringExtra("id"));
+                              int nid = in.getIntExtra("nid", 9100);
+                              NotificationManager nm = (NotificationManager) a.getSystemService(Context.NOTIFICATION_SERVICE);
+                              if (k == null) { nm.cancel(nid); return; }
+                              if (ANS.equals(act)) post(a, k, nid, true);
+                              else {
+                                  Cards.grade(a, k, in.getIntExtra("g", 2));
+                                  nm.cancel(nid);
+                                  AppWidgetManager m = AppWidgetManager.getInstance(a);
+                                  int[] ids = m.getAppWidgetIds(new ComponentName(a, CardWidget.class));
+                                  if (ids.length > 0) a.sendBroadcast(new Intent(a, CardWidget.class).setAction(AppWidgetManager.ACTION_APPWIDGET_UPDATE).putExtra(AppWidgetManager.EXTRA_APPWIDGET_IDS, ids));
+                              }
+                          } else schedule(a);
+                      } catch (Throwable e) { } finally { pr.finish(); }
+                  }).start();
+              }
+          }
+          EOF_NOTLARIM
           cat > "app/src/main/java/com/emre/notlarim/CardWidget.java" <<'EOF_NOTLARIM'
           package com.emre.notlarim;
 
@@ -299,26 +446,30 @@ jobs:
 
               @Override
               public void onUpdate(Context c, AppWidgetManager m, int[] ids) {
-                  List<Cards.Card> due = Cards.due(c);
+                  List<Cards.Card> due = Cards.queue(c);
                   Cards.Card k = pick(c, due);
                   boolean show = c.getSharedPreferences("n", Context.MODE_PRIVATE).getBoolean("card_show", false);
                   float sc = Store.scale(c);
                   RemoteViews v = new RemoteViews(c.getPackageName(), R.layout.widget_cards);
-                  v.setTextViewText(R.id.k_head, due.isEmpty() ? "Kartlar" : "Kartlar · " + due.size() + " bekliyor");
+                  String dk = Cards.deck(c);
+                  long now = System.currentTimeMillis(); int nd = 0; for (Cards.Card x : due) if (x.due <= now) nd++;
+                  v.setTextViewText(R.id.k_head, dk.isEmpty() ? (due.isEmpty() ? "Kartlar · Bugün ⌄" : "Bugün · " + due.size() + " bekliyor ⌄") : Cards.deckName(dk) + " · " + due.size() + (nd > 0 ? " (" + nd + " bekliyor)" : "") + " ⌄");
+                  v.setOnClickPendingIntent(R.id.k_head, W.act(c, DeckActivity.class, 67, 0));
+                  v.setOnClickPendingIntent(R.id.k_set, W.act(c, DeckActivity.class, 68, 0));
                   v.setOnClickPendingIntent(R.id.k_open, W.app(c, "defter", 61));
                   v.setOnClickPendingIntent(R.id.k_ref, W.bc(c, CardWidget.class, REF, 66, null));
                   v.setTextViewTextSize(R.id.k_front, TypedValue.COMPLEX_UNIT_SP, 17 * sc);
                   v.setTextViewTextSize(R.id.k_back, TypedValue.COMPLEX_UNIT_SP, 15 * sc);
                   if (k == null) {
-                      v.setTextViewText(R.id.k_front, "Bekleyen kart yok 🎉");
-                      v.setTextViewText(R.id.k_page, "Defter'de bir bloğa #card ekle");
+                      v.setTextViewText(R.id.k_front, dk.isEmpty() ? "Bugün bekleyen kart yok 🎉" : "Bu destede kart yok");
+                      v.setTextViewText(R.id.k_page, "Başlığa dokun, başka bir deste seç");
                       v.setViewVisibility(R.id.k_back, View.GONE);
                       v.setViewVisibility(R.id.k_show, View.GONE);
                       v.setViewVisibility(R.id.k_grades, View.GONE);
-                      v.setOnClickPendingIntent(R.id.k_front, W.app(c, "defter", 62));
+                      v.setOnClickPendingIntent(R.id.k_front, W.act(c, DeckActivity.class, 62, 0));
                   } else {
                       v.setTextViewText(R.id.k_front, k.front.isEmpty() ? "(boş kart)" : k.front);
-                      v.setTextViewText(R.id.k_page, (k.fresh ? "yeni · " : "") + k.page);
+                      v.setTextViewText(R.id.k_page, (k.fresh ? "yeni · " : k.due > System.currentTimeMillis() ? "serbest tekrar · " : "") + k.page);
                       v.setOnClickPendingIntent(R.id.k_front, W.bc(c, CardWidget.class, SHOW, 63, null));
                       v.setOnClickPendingIntent(R.id.k_show, W.bc(c, CardWidget.class, SHOW, 64, null));
                       v.setOnClickPendingIntent(R.id.k_skip, W.bc(c, CardWidget.class, SKIP, 65, null));
@@ -354,7 +505,7 @@ jobs:
                               if (REF.equals(a)) { /* sadece yeniden oku */ }
                               else if (SHOW.equals(a)) sp.edit().putBoolean("card_show", !sp.getBoolean("card_show", false)).apply();
                               else {
-                                  List<Cards.Card> due = Cards.due(ac);
+                                  List<Cards.Card> due = Cards.queue(ac);
                                   Cards.Card k = pick(ac, due);
                                   if (k != null && GRADE.equals(a)) Cards.grade(ac, k, Integer.parseInt(x));
                                   String next = "";
@@ -386,7 +537,7 @@ jobs:
 
           /** Defter kartları (#card): bekleyenleri bulur, widget'tan değerlendirir (aralıklı tekrar). */
           class Cards {
-              static class Card { File file; String id, front, back, page; long due; boolean fresh; }
+              static class Card { File file; String id, front, back, page; long due; boolean fresh; List<String> tags = new ArrayList<>(); }
 
               static String clean(String t) {
                   return t.replaceAll("(?i)(^|\\s)#card(?=\\s|$)", " ").replaceAll("(^|\\s)#\\[\\[[^\\]]*\\]\\]", " ").replaceAll("(^|\\s)#[\\p{L}\\p{N}_\\-/]+", " ")
@@ -430,6 +581,8 @@ jobs:
                                   String x = L[j].trim().replaceFirst("^- ", "");
                                   back.append(dj - d > 1 ? "   ◦ " : "• ").append(clean(x)).append('\n');
                               }
+                              Matcher tg = Pattern.compile("(?:^|\\s)#(?:\\[\\[([^\\]]+)\\]\\]|([\\p{L}\\p{N}_\\-/]+))").matcher(t);
+                              while (tg.find()) { String x = tg.group(1) != null ? tg.group(1) : tg.group(2); if (!x.equalsIgnoreCase("card") && !k.tags.contains(x)) k.tags.add(x); }
                               String front = clean(t);
                               if (back.length() == 0 && front.contains(" :: ")) { int p = front.indexOf(" :: "); back.append(front.substring(p + 4)); front = front.substring(0, p); }
                               k.front = front; k.back = back.toString().trim();
@@ -447,6 +600,26 @@ jobs:
                   List<Card> o = new ArrayList<>();
                   for (Card k : all(c)) if (k.due <= now) o.add(k);
                   java.util.Collections.sort(o, (a, b) -> a.fresh != b.fresh ? (a.fresh ? 1 : -1) : Long.compare(a.due, b.due));
+                  return o;
+              }
+
+              /** Seçili deste: "" = bugün bekleyenler, "t:etiket" = kategori, "p:sayfa" = sayfa, "*" = tüm kartlar. */
+              static String deck(Context c) { return c.getSharedPreferences("n", Context.MODE_PRIVATE).getString("card_deck", ""); }
+              static boolean inDeck(Card k, String d) {
+                  if (d.isEmpty() || d.equals("*")) return true;
+                  if (d.startsWith("t:")) { for (String t : k.tags) if (t.equalsIgnoreCase(d.substring(2))) return true; return false; }
+                  if (d.startsWith("p:")) return k.page.equals(d.substring(2));
+                  return true;
+              }
+              static String deckName(String d) { return d.isEmpty() ? "Bugün" : d.equals("*") ? "Tüm kartlar" : d.startsWith("t:") ? "#" + d.substring(2) : d.substring(2); }
+              /** Widget kuyruğu: bugün modunda sadece bekleyenler; destede önce bekleyenler, sonra diğerleri (serbest çalışma). */
+              static List<Card> queue(Context c) {
+                  String d = deck(c);
+                  if (d.isEmpty()) return due(c);
+                  long now = System.currentTimeMillis();
+                  List<Card> o = new ArrayList<>();
+                  for (Card k : all(c)) if (inDeck(k, d)) o.add(k);
+                  java.util.Collections.sort(o, (a, b) -> { boolean da = a.due <= now, db = b.due <= now; if (da != db) return da ? -1 : 1; if (a.fresh != b.fresh) return a.fresh ? 1 : -1; return Long.compare(a.due, b.due); });
                   return o;
               }
 
@@ -519,6 +692,163 @@ jobs:
                       m.updateAppWidget(id, v);
                   }
                   m.notifyAppWidgetViewDataChanged(ids, R.id.c_list);
+              }
+          }
+          EOF_NOTLARIM
+          cat > "app/src/main/java/com/emre/notlarim/DeckActivity.java" <<'EOF_NOTLARIM'
+          package com.emre.notlarim;
+
+          import android.app.Activity;
+          import android.appwidget.AppWidgetManager;
+          import android.content.ComponentName;
+          import android.content.Intent;
+          import android.graphics.Color;
+          import android.graphics.Typeface;
+          import android.graphics.drawable.GradientDrawable;
+          import android.os.Build;
+          import android.os.Bundle;
+          import android.view.Gravity;
+          import android.widget.FrameLayout;
+          import android.widget.LinearLayout;
+          import android.widget.ScrollView;
+          import android.widget.TextView;
+
+          import java.util.ArrayList;
+          import java.util.LinkedHashMap;
+          import java.util.List;
+          import java.util.Map;
+
+          /** Kart widget'ı için deste seçimi: bugün bekleyenler, kategoriler (#etiket), sayfalar. */
+          public class DeckActivity extends Activity {
+              float dp;
+              int px(float v) { return Math.round(v * dp); }
+
+              @Override
+              protected void onCreate(Bundle b) {
+                  super.onCreate(b);
+                  dp = getResources().getDisplayMetrics().density;
+                  FrameLayout root = new FrameLayout(this);
+                  root.setBackgroundColor(0x66000000);
+                  root.setOnClickListener(v -> finish());
+                  LinearLayout box = new LinearLayout(this);
+                  box.setOrientation(LinearLayout.VERTICAL);
+                  box.setClickable(true);
+                  box.setPadding(px(18), px(16), px(18), px(12));
+                  GradientDrawable bg = new GradientDrawable(); bg.setColor(Color.WHITE); bg.setCornerRadius(px(22)); box.setBackground(bg);
+                  TextView h = new TextView(this); h.setText("Hangi desteyi çalışalım?"); h.setTextSize(19); h.setTypeface(Typeface.DEFAULT_BOLD); h.setTextColor(0xFF202020); h.setPadding(px(4), 0, 0, px(8));
+                  box.addView(h);
+                  ScrollView sv = new ScrollView(this);
+                  LinearLayout list = new LinearLayout(this); list.setOrientation(LinearLayout.VERTICAL);
+                  sv.addView(list);
+                  box.addView(sv, new LinearLayout.LayoutParams(-1, 0, 1));
+                  FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(-1, (int) (getResources().getDisplayMetrics().heightPixels * 0.7), Gravity.CENTER);
+                  lp.setMargins(px(18), px(18), px(18), px(18));
+                  root.addView(box, lp);
+                  setContentView(root);
+
+                  TextView wait = new TextView(this); wait.setText("Kartlar okunuyor…"); wait.setTextColor(0xFF808080); wait.setPadding(px(6), px(10), 0, px(10));
+                  list.addView(wait);
+                  new Thread(() -> {
+                      List<Cards.Card> all = Cards.all(this);
+                      long now = System.currentTimeMillis();
+                      Map<String, int[]> tags = new LinkedHashMap<>(), pages = new LinkedHashMap<>();
+                      int due = 0;
+                      for (Cards.Card k : all) {
+                          boolean d = k.due <= now; if (d) due++;
+                          for (String t : k.tags) { int[] x = tags.get(t); if (x == null) tags.put(t, x = new int[2]); x[0]++; if (d) x[1]++; }
+                          int[] p = pages.get(k.page); if (p == null) pages.put(k.page, p = new int[2]); p[0]++; if (d) p[1]++;
+                      }
+                      final int fd = due, fa = all.size();
+                      runOnUiThread(() -> {
+                          list.removeAllViews();
+                          String cur = Cards.deck(this);
+                          add(list, "", "📅  Bugün bekleyenler", fd + " kart", cur);
+                          add(list, "*", "🗂  Tüm kartlar", fa + " kart", cur);
+                          if (!tags.isEmpty()) head(list, "KATEGORİLER");
+                          List<String> tk = new ArrayList<>(tags.keySet()); java.util.Collections.sort(tk, java.text.Collator.getInstance(new java.util.Locale("tr")));
+                          for (String t : tk) { int[] x = tags.get(t); add(list, "t:" + t, "#" + t, x[0] + " kart" + (x[1] > 0 ? " · " + x[1] + " bekliyor" : ""), cur); }
+                          if (!pages.isEmpty()) head(list, "SAYFALAR");
+                          List<String> pk = new ArrayList<>(pages.keySet()); java.util.Collections.sort(pk, java.text.Collator.getInstance(new java.util.Locale("tr")));
+                          for (String t : pk) { int[] x = pages.get(t); add(list, "p:" + t, "📄  " + t, x[0] + " kart" + (x[1] > 0 ? " · " + x[1] + " bekliyor" : ""), cur); }
+                          list.addView(notif = new LinearLayout(this));
+                          notif.setOrientation(LinearLayout.VERTICAL);
+                          drawNotif();
+                      });
+                  }).start();
+              }
+
+              LinearLayout notif;
+
+              TextView chip(String s, boolean on, android.view.View.OnClickListener l) {
+                  TextView t = new TextView(this); t.setText(s); t.setTextSize(14); t.setGravity(Gravity.CENTER);
+                  t.setTextColor(on ? Color.WHITE : 0xFF202020); t.setTypeface(on ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
+                  t.setPadding(px(12), px(8), px(12), px(8));
+                  GradientDrawable g = new GradientDrawable(); g.setCornerRadius(px(16)); g.setColor(on ? 0xFF7B5CF0 : 0xFFF0F0F0); t.setBackground(g);
+                  LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-2, -2); lp.rightMargin = px(6); t.setLayoutParams(lp);
+                  t.setOnClickListener(l);
+                  return t;
+              }
+
+              LinearLayout row(String label) {
+                  TextView l = new TextView(this); l.setText(label); l.setTextColor(0xFF606060); l.setTextSize(13); l.setPadding(px(4), px(10), 0, px(4));
+                  notif.addView(l);
+                  android.widget.HorizontalScrollView hs = new android.widget.HorizontalScrollView(this); hs.setHorizontalScrollBarEnabled(false);
+                  LinearLayout r = new LinearLayout(this); hs.addView(r); notif.addView(hs);
+                  return r;
+              }
+
+              void drawNotif() {
+                  notif.removeAllViews();
+                  android.content.SharedPreferences sp = getSharedPreferences("n", MODE_PRIVATE);
+                  head(notif, "🔔 KART BİLDİRİMİ");
+                  boolean on = CardNotify.on(this);
+                  TextView info = new TextView(this);
+                  info.setText(on ? "Seçili desteden rastgele kart soruyor. Bildirime dokun → cevap → Tekrar / İyi / Kolay." : "Kapalı. Açarsan belirlediğin aralıkla bildirimde kart sorulur.");
+                  info.setTextColor(0xFF808080); info.setTextSize(13); info.setPadding(px(4), 0, 0, px(4));
+                  notif.addView(info);
+                  LinearLayout r0 = row("Durum");
+                  r0.addView(chip("Kapalı", !on, v -> { sp.edit().putBoolean("cn_on", false).apply(); CardNotify.reset(this); drawNotif(); }));
+                  r0.addView(chip("Açık", on, v -> {
+                      if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED) requestPermissions(new String[]{android.Manifest.permission.POST_NOTIFICATIONS}, 5);
+                      sp.edit().putBoolean("cn_on", true).apply(); CardNotify.reset(this); drawNotif(); }));
+                  r0.addView(chip("Şimdi dene", false, v -> new Thread(() -> CardNotify.fireNow(getApplicationContext())).start()));
+                  int ev = CardNotify.every(this);
+                  LinearLayout r1 = row("Ne sıklıkla");
+                  int[] mins = {15, 30, 60, 120, 180};
+                  String[] ml = {"15 dk", "30 dk", "1 saat", "2 saat", "3 saat"};
+                  for (int i = 0; i < mins.length; i++) { final int m = mins[i]; r1.addView(chip(ml[i], ev == m, v -> { sp.edit().putInt("cn_min", m).apply(); CardNotify.reset(this); drawNotif(); })); }
+                  int cn = CardNotify.count(this);
+                  LinearLayout r2 = row("Her seferinde kaç kart");
+                  for (int i = 1; i <= 3; i++) { final int n = i; r2.addView(chip(i + " kart", cn == n, v -> { sp.edit().putInt("cn_n", n).apply(); drawNotif(); })); }
+                  int f = CardNotify.from(this), t = CardNotify.to(this);
+                  LinearLayout r3 = row("Sessiz saatler (bu saatler dışında sorar)");
+                  int[][] qs = {{8, 23}, {7, 22}, {9, 21}, {10, 24}};
+                  for (int[] q : qs) r3.addView(chip(q[0] + ":00–" + (q[1] == 24 ? "00" : q[1]) + ":00", f == q[0] && t == q[1], v -> { sp.edit().putInt("cn_from", q[0]).putInt("cn_to", q[1]).apply(); CardNotify.reset(this); drawNotif(); }));
+                  TextView d = new TextView(this); d.setText("Deste: yukarıdan seçtiğin deste (" + Cards.deckName(Cards.deck(this)) + "). Bugün bekleyen yoksa tüm kartlardan sorar.");
+                  d.setTextColor(0xFF808080); d.setTextSize(12.5f); d.setPadding(px(4), px(10), 0, px(6));
+                  notif.addView(d);
+              }
+
+              void head(LinearLayout list, String s) {
+                  TextView t = new TextView(this); t.setText(s); t.setTextSize(12.5f); t.setTypeface(Typeface.DEFAULT_BOLD); t.setTextColor(0xFF7B5CF0); t.setPadding(px(6), px(14), 0, px(4));
+                  list.addView(t);
+              }
+
+              void add(LinearLayout list, String key, String title, String sub, String cur) {
+                  LinearLayout r = new LinearLayout(this); r.setOrientation(LinearLayout.VERTICAL); r.setPadding(px(14), px(10), px(14), px(10));
+                  GradientDrawable g = new GradientDrawable(); g.setCornerRadius(px(14)); g.setColor(key.equals(cur) ? 0xFFEDE7FF : 0xFFF6F6F6); r.setBackground(g);
+                  TextView a = new TextView(this); a.setText(title + (key.equals(cur) ? "   ✓" : "")); a.setTextSize(16); a.setTextColor(0xFF202020); a.setTypeface(key.equals(cur) ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
+                  TextView s = new TextView(this); s.setText(sub); s.setTextSize(13); s.setTextColor(0xFF808080);
+                  r.addView(a); r.addView(s);
+                  LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2); lp.bottomMargin = px(6);
+                  r.setOnClickListener(v -> {
+                      getSharedPreferences("n", MODE_PRIVATE).edit().putString("card_deck", key).putString("card_key", "").putBoolean("card_show", false).apply();
+                      AppWidgetManager m = AppWidgetManager.getInstance(this);
+                      int[] ids = m.getAppWidgetIds(new ComponentName(this, CardWidget.class));
+                      sendBroadcast(new Intent(this, CardWidget.class).setAction(AppWidgetManager.ACTION_APPWIDGET_UPDATE).putExtra(AppWidgetManager.EXTRA_APPWIDGET_IDS, ids));
+                      finish();
+                  });
+                  list.addView(r, lp);
               }
           }
           EOF_NOTLARIM
@@ -1725,6 +2055,7 @@ jobs:
               }
 
               static void schedule(Context c) {
+                  CardNotify.schedule(c);
                   try {
                       long now = System.currentTimeMillis(), next = Long.MAX_VALUE;
                       for (Item it : items(c)) if (it.at > now && it.at < next) next = it.at;
@@ -1773,6 +2104,7 @@ jobs:
                               sp.edit().putLong("rem_last", now + 30000).apply();
                               Store.updateAll(a);
                           }
+                          if (Intent.ACTION_MY_PACKAGE_REPLACED.equals(action) || Intent.ACTION_BOOT_COMPLETED.equals(action)) try { Store.updateAll(a); } catch (Throwable e) { }
                           schedule(a);
                       } finally { pr.finish(); }
                   }).start();
@@ -2959,6 +3291,8 @@ jobs:
             <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal" android:gravity="center_vertical">
               <TextView android:id="@+id/k_head" android:layout_width="0dp" android:layout_weight="1" android:layout_height="wrap_content" android:text="Kartlar"
                   android:textColor="#FFFFFF" android:textSize="16sp" android:textStyle="bold"/>
+              <TextView android:id="@+id/k_set" android:layout_width="wrap_content" android:layout_height="wrap_content" android:paddingStart="10dp" android:paddingEnd="8dp"
+                  android:paddingTop="4dp" android:paddingBottom="4dp" android:text="⚙ Deste" android:textColor="#FFFFFF" android:textSize="13sp" android:background="@drawable/w_row" android:contentDescription="Deste ve bildirim ayarları"/>
               <TextView android:id="@+id/k_ref" android:layout_width="wrap_content" android:layout_height="wrap_content" android:paddingStart="10dp" android:paddingEnd="10dp"
                   android:paddingTop="4dp" android:paddingBottom="4dp" android:text="⟳" android:textColor="#BDB5D6" android:textSize="18sp" android:contentDescription="Yenile"/>
               <TextView android:id="@+id/k_skip" android:layout_width="wrap_content" android:layout_height="wrap_content" android:paddingStart="10dp" android:paddingEnd="10dp"
