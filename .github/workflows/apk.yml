@@ -1425,6 +1425,8 @@ jobs:
                           v.setTextViewTextSize(R.id.pn_body, TypedValue.COMPLEX_UNIT_SP, 14 * sc);
                           int col = 0xFFB8B8B8; try { if (r.col != null) col = Color.parseColor(r.col); } catch (Exception e) { }
                           v.setInt(R.id.pn_strip, "setBackgroundColor", col);
+                          v.setViewVisibility(R.id.pn_strip, r.col == null ? View.GONE : View.VISIBLE);
+                          v.setInt(R.id.pn_root, "setBackgroundResource", c.getSharedPreferences("n", Context.MODE_PRIVATE).getBoolean("pw_ln_" + wid, false) ? R.drawable.w_line : 0);
                           v.setOnClickFillInIntent(R.id.pn_root, new Intent().putExtra("path", r.path).putExtra("tab", "pano").putExtra("direct", true));
                       } else if (kind.equals("pano")) {
                           v = new RemoteViews(c.getPackageName(), R.layout.w_task);
@@ -1435,11 +1437,11 @@ jobs:
                           v.setImageViewResource(R.id.k_chk, pd ? R.drawable.chk_done : R.drawable.chk_p4);
                           v.setViewVisibility(R.id.k_sub, View.GONE);
                           v.setTextViewText(R.id.k_proj, r.big == null ? "" : r.big);
-                          v.setTextViewTextSize(R.id.k_text, TypedValue.COMPLEX_UNIT_SP, 14.5f * sc);
+                          v.setTextViewTextSize(R.id.k_text, TypedValue.COMPLEX_UNIT_SP, 15 * sc);
                           v.setTextColor(R.id.k_text, pd ? 0xFF9A9A9A : 0xFF202020);
                           float pdd = c.getResources().getDisplayMetrics().density;
-                          v.setViewPadding(R.id.k_body, 0, Math.round(5 * pdd), 0, Math.round(5 * pdd));
-                          v.setViewPadding(R.id.k_chk, Math.round((22 + 26 * Math.min(r.lvl, 4)) * pdd), Math.round(8 * pdd), Math.round(12 * pdd), Math.round(8 * pdd));
+                          v.setViewPadding(R.id.k_body, 0, Math.round(8 * pdd), 0, Math.round(8 * pdd));
+                          v.setViewPadding(R.id.k_chk, Math.round((16 + 26 * Math.min(r.lvl, 4)) * pdd), Math.round(10 * pdd), Math.round(14 * pdd), Math.round(10 * pdd));
                           v.setTextColor(R.id.k_proj, 0xFF707070);
                           v.setInt(R.id.k_root, "setBackgroundResource", c.getSharedPreferences("n", Context.MODE_PRIVATE).getBoolean("pw_ln_" + wid, false) ? R.drawable.w_line : 0);
                           v.setOnClickFillInIntent(R.id.k_chk, new Intent().putExtra("op", "ptick").putExtra("path", r.path).putExtra("tid", r.tid));
@@ -3681,6 +3683,12 @@ jobs:
             <path android:fillColor="#FFD24D" android:pathData="M10.3,10.3h3.4v3.4h-3.4z"/>
           </vector>
           EOF_NOTLARIM
+          cat > "app/src/main/res/drawable/p_add.xml" <<'EOF_NOTLARIM'
+          <vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="34dp" android:height="34dp" android:viewportWidth="24" android:viewportHeight="24">
+            <path android:fillColor="#E8A300" android:pathData="M12,1a11,11 0 1 0 0,22a11,11 0 1 0 0,-22z"/>
+            <path android:strokeColor="#FFFFFF" android:strokeWidth="2.2" android:strokeLineCap="round" android:pathData="M12,7v10M7,12h10"/>
+          </vector>
+          EOF_NOTLARIM
           cat > "app/src/main/res/drawable/p_logo.xml" <<'EOF_NOTLARIM'
           <vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="28dp" android:height="28dp" android:viewportWidth="24" android:viewportHeight="24">
             <path android:fillColor="#F6B400" android:pathData="M5,2h14a3,3 0 0 1 3,3v14a3,3 0 0 1 -3,3H5a3,3 0 0 1 -3,-3V5a3,3 0 0 1 3,-3z"/>
@@ -3729,8 +3737,8 @@ jobs:
           cat > "app/src/main/res/drawable/w_line.xml" <<'EOF_NOTLARIM'
           <?xml version="1.0" encoding="utf-8"?>
           <layer-list xmlns:android="http://schemas.android.com/apk/res/android">
-            <item android:gravity="bottom" android:left="56dp" android:right="12dp" android:height="1dp">
-              <shape android:shape="rectangle"><solid android:color="#26000000"/></shape>
+            <item android:gravity="bottom" android:height="1dp">
+              <shape android:shape="rectangle"><solid android:color="#22000000"/></shape>
             </item>
           </layer-list>
           EOF_NOTLARIM
@@ -3782,11 +3790,11 @@ jobs:
           cat > "app/src/main/res/layout/w_pnote.xml" <<'EOF_NOTLARIM'
           <?xml version="1.0" encoding="utf-8"?>
           <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android" android:id="@+id/pn_root" android:layout_width="match_parent" android:layout_height="wrap_content"
-              android:orientation="horizontal" android:paddingTop="10dp">
-            <TextView android:id="@+id/pn_strip" android:layout_width="4dp" android:layout_height="match_parent" android:layout_marginStart="12dp" android:background="#B8B8B8"/>
-            <LinearLayout android:layout_width="0dp" android:layout_weight="1" android:layout_height="wrap_content" android:orientation="vertical" android:paddingStart="10dp" android:paddingEnd="12dp" android:paddingTop="2dp" android:paddingBottom="2dp">
-              <TextView android:id="@+id/pn_title" android:layout_width="match_parent" android:layout_height="wrap_content" android:textColor="#202020" android:textSize="16sp" android:textStyle="bold" android:maxLines="2" android:ellipsize="end"/>
-              <TextView android:id="@+id/pn_body" android:layout_width="match_parent" android:layout_height="wrap_content" android:textColor="#555555" android:textSize="14sp" android:maxLines="6" android:ellipsize="end" android:layout_marginTop="2dp"/>
+              android:orientation="horizontal" android:paddingTop="12dp" android:paddingBottom="8dp" android:paddingStart="16dp" android:paddingEnd="14dp">
+            <TextView android:id="@+id/pn_strip" android:layout_width="10dp" android:layout_height="10dp" android:layout_marginTop="6dp" android:layout_marginEnd="10dp" android:background="#B8B8B8"/>
+            <LinearLayout android:layout_width="0dp" android:layout_weight="1" android:layout_height="wrap_content" android:orientation="vertical">
+              <TextView android:id="@+id/pn_title" android:layout_width="match_parent" android:layout_height="wrap_content" android:textColor="#202020" android:textSize="15sp" android:textStyle="bold" android:maxLines="2" android:ellipsize="end"/>
+              <TextView android:id="@+id/pn_body" android:layout_width="match_parent" android:layout_height="wrap_content" android:textColor="#606060" android:textSize="14sp" android:maxLines="6" android:ellipsize="end" android:layout_marginTop="2dp"/>
             </LinearLayout>
           </LinearLayout>
           EOF_NOTLARIM
@@ -3900,13 +3908,12 @@ jobs:
             <ImageView android:layout_width="match_parent" android:layout_height="match_parent" android:src="@drawable/t_bg" android:scaleType="fitXY" android:contentDescription="@null"/>
             <LinearLayout android:layout_width="match_parent" android:layout_height="match_parent" android:orientation="vertical">
               <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal" android:gravity="center_vertical"
-                  android:paddingStart="12dp" android:paddingEnd="6dp" android:paddingTop="8dp" android:paddingBottom="4dp">
-                <ImageView android:id="@+id/pw_logo" android:layout_width="28dp" android:layout_height="28dp" android:src="@drawable/p_logo" android:contentDescription="Pano"/>
-                <TextView android:id="@+id/pw_sel" android:layout_width="0dp" android:layout_weight="1" android:layout_height="wrap_content" android:layout_marginStart="10dp"
-                    android:text="Tüm notlar ⌄" android:textColor="#202020" android:textSize="17sp" android:textStyle="bold" android:maxLines="1" android:ellipsize="end"
-                    android:paddingTop="6dp" android:paddingBottom="6dp"/>
-                <TextView android:id="@+id/pw_ref" android:layout_width="40dp" android:layout_height="40dp" android:gravity="center" android:text="⟳" android:textColor="#808080" android:textSize="20sp"/>
-                <TextView android:id="@+id/pw_add" android:layout_width="40dp" android:layout_height="40dp" android:gravity="center" android:text="＋" android:textColor="#E8A300" android:textSize="24sp" android:textStyle="bold"/>
+                  android:paddingStart="16dp" android:paddingEnd="10dp" android:paddingTop="12dp" android:paddingBottom="6dp">
+                <ImageView android:id="@+id/pw_logo" android:layout_width="26dp" android:layout_height="26dp" android:src="@drawable/p_logo" android:contentDescription="Pano"/>
+                <TextView android:id="@+id/pw_sel" android:layout_width="0dp" android:layout_weight="1" android:layout_height="wrap_content" android:layout_marginStart="12dp"
+                    android:text="Tüm notlar ⌄" android:textColor="#C98A00" android:textSize="19sp" android:textStyle="bold" android:maxLines="1" android:ellipsize="end"/>
+                <TextView android:id="@+id/pw_ref" android:layout_width="38dp" android:layout_height="38dp" android:gravity="center" android:text="⟳" android:textColor="#9A9A9A" android:textSize="19sp"/>
+                <ImageView android:id="@+id/pw_add" android:layout_width="40dp" android:layout_height="40dp" android:padding="3dp" android:src="@drawable/p_add" android:contentDescription="Not ekle"/>
               </LinearLayout>
               <FrameLayout android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1">
                 <ListView android:id="@+id/pw_list" android:layout_width="match_parent" android:layout_height="match_parent" android:divider="@null" android:dividerHeight="0dp" android:paddingBottom="8dp" android:clipToPadding="false"/>
