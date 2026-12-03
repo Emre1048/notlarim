@@ -1302,7 +1302,10 @@ jobs:
                                       } else if (!l.trim().isEmpty() && bl < 5) { sb.append(l.replaceAll("^\\s*[-*+]\\s+", "• ").replaceAll("^#+\\s*", "").replaceAll("\\*\\*|__|==|~~", "")).append('\n'); bl++; }
                                   }
                                   Row h = new Row(); h.big = "note"; h.title = n.title.isEmpty() ? "" : (n.pinned ? "📌 " : "") + n.title; h.snip = sb.toString().trim(); h.path = n.path; h.col = n.color; h.tab = "pano";
-                                  out.add(h); out.addAll(its);
+                                  out.add(h);
+                                  List<Row> dn = new ArrayList<>();
+                                  for (Row x : its) if (x.pri == 0) dn.add(x); else out.add(x);
+                                  if (!dn.isEmpty()) { Row ch = new Row(); ch.head = true; ch.big = "ckh"; ch.title = "✓  " + dn.size() + " işaretli öğe"; ch.path = n.path; ch.tab = "pano"; out.add(ch); out.addAll(dn); }
                               }
                           } else if (kind.equals("counters")) {
                               for (Store.Counter k : Store.counters(c)) {
@@ -1345,7 +1348,7 @@ jobs:
                                   if (t.subAll > 0) sb.append(sb.length() > 0 ? "  " : "").append("⤷ ").append(t.subDone).append("/").append(t.subAll);
                                   r.snip = sb.toString();
                                   String p = pj(t);
-                                  r.big = gm.equals("proj") ? "" : p.equals("Gelen Kutusu") ? "Gelen Kutusu 📥" : "# " + p;
+                                  r.big = gm.equals("proj") || p.equals("Gelen Kutusu") ? "" : "# " + p;
                                   r.tab = "gorevler"; r.file = t.file; r.tid = t.id; r.line = t.raw;
                                   out.add(r);
                               }
@@ -1376,7 +1379,13 @@ jobs:
                       RemoteViews v;
                       Intent fill = new Intent();
                       if (r.tab != null) fill.putExtra("tab", r.tab);
-                      if (r.head && (kind.equals("today") || kind.equals("mandala"))) {
+                      if (r.head && kind.equals("pano")) {
+                          v = new RemoteViews(c.getPackageName(), R.layout.w_thead);
+                          v.setTextViewText(R.id.th_text, r.title);
+                          v.setTextViewTextSize(R.id.th_text, TypedValue.COMPLEX_UNIT_SP, 12.5f * sc);
+                          v.setTextColor(R.id.th_text, 0xFF8A8A8A);
+                          v.setOnClickFillInIntent(R.id.th_text, new Intent().putExtra("path", r.path).putExtra("tab", "pano").putExtra("direct", true));
+                      } else if (r.head && (kind.equals("today") || kind.equals("mandala"))) {
                           v = new RemoteViews(c.getPackageName(), R.layout.w_thead);
                           v.setTextViewText(R.id.th_text, r.title);
                           v.setTextViewTextSize(R.id.th_text, TypedValue.COMPLEX_UNIT_SP, 14 * sc);
