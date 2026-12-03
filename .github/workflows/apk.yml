@@ -268,9 +268,9 @@ jobs:
                       String txt0 = getIntent().getStringExtra("text") == null ? "" : getIntent().getStringExtra("text").trim();
                       StringBuilder eb = new StringBuilder(); for (String e : embeds) eb.append(e).append('\n');
                       String name = txt0.isEmpty() ? "Foto " + ts : Store.safe(txt0.split("\n")[0]);
-                      File same = new File(new File(root, "Pano"), name + ".md");
+                      File same = txt0.isEmpty() ? null : Store.findPano(this, txt0.split("\n")[0]);
                       final File note;
-                      if (!txt0.isEmpty() && same.exists()) {
+                      if (same != null) {
                           // aynı adlı not varsa yeni not açmak yerine ona ekle
                           note = same;
                           String rest = txt0.contains("\n") ? txt0.substring(txt0.indexOf('\n') + 1).trim() : "";
@@ -2612,7 +2612,7 @@ jobs:
                       public void onTextChanged(CharSequence s, int a, int b, int c) { }
                       public void afterTextChanged(android.text.Editable s) {
                           String t = s.toString().trim();
-                          boolean ex = !t.isEmpty() && new File(pdir, Store.safe(t) + ".md").exists();
+                          boolean ex = !t.isEmpty() && Store.findPano(ShareActivity.this, t) != null;
                           same.setText("↪ Bu adda not var, içine eklenecek");
                           same.setVisibility(ex ? android.view.View.VISIBLE : android.view.View.GONE);
                       }
@@ -2775,8 +2775,8 @@ jobs:
                   sb.append(text).append('\n');
                   if (!embeds.isEmpty()) { sb.append('\n'); for (String e : embeds) sb.append(e).append('\n'); }
                   String fname = !title.isEmpty() ? Store.safe(title) : !text.isEmpty() && url == null ? Store.safe(text.split("\n")[0]) : "Paylaşılan " + new SimpleDateFormat("yyyy-MM-dd HHmm", Locale.US).format(new Date());
-                  File same = new File(dir, fname + ".md");
-                  if (!title.isEmpty() && same.exists()) {
+                  File same = Store.findPano(app, !title.isEmpty() ? title : fname);
+                  if (same != null) {
                       // aynı başlıkta not varsa yenisini açma, içeriği o nota ekle
                       StringBuilder eb = new StringBuilder(); for (String e : embeds) eb.append(e).append('\n');
                       String add = text;
@@ -2946,11 +2946,31 @@ jobs:
               /* ---------- hızlı ekleme ---------- */
               static String lastMsg;
 
+              /** Aynı adlı Pano notunu bulur (başlık ya da başlıksızsa dosya adı, büyük/küçük harf fark etmez). */
+              static File findPano(Context c, String name) {
+                  if (name == null || name.trim().isEmpty()) return null;
+                  String want = name.trim().toLowerCase(TR), wantF = safe(name).toLowerCase(TR);
+                  File[] fs = new File(root(c), "Pano").listFiles();
+                  if (fs != null) for (File f : fs) {
+                      if (!f.isFile() || !f.getName().endsWith(".md")) continue;
+                      String ft = fmTitle(read(f));
+                      if (ft != null && !ft.trim().isEmpty()) { if (ft.trim().toLowerCase(TR).equals(want)) return f; }
+                      else if (f.getName().substring(0, f.getName().length() - 3).toLowerCase(TR).equals(wantF)) return f;
+                  }
+                  return null;
+              }
+
               static boolean addNote(Context c, String text) {
                   lastMsg = null;
                   String t = text.trim();
                   if (t.startsWith("@") && t.length() > 1) return addToTitled(c, t.substring(1));
                   String first = t.split("\n")[0];
+                  File same = findPano(c, first);
+                  if (same != null) {
+                      String rest = t.contains("\n") ? t.substring(t.indexOf('\n') + 1).trim() : "";
+                      lastMsg = "“" + first.trim() + "” notu zaten var, içine eklendi";
+                      return ShareActivity.appendTo(same, rest, "", null);
+                  }
                   return write(unique(new File(root(c), "Pano"), safe(first)), t + "\n");
               }
 
@@ -2987,6 +3007,8 @@ jobs:
                   }
                   String[] p = s.trim().split("\\s+", 2);
                   String title = p[0], rest = p.length > 1 ? p[1] : "";
+                  File same = findPano(c, title);
+                  if (same != null) { lastMsg = "“" + title + "” notuna eklendi"; return ShareActivity.appendTo(same, rest, "", null); }
                   lastMsg = "“" + title + "” notu oluşturuldu";
                   return write(unique(dir, safe(title)), "---\ntitle: " + title + "\n---\n" + rest + "\n");
               }
