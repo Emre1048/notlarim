@@ -267,19 +267,23 @@ jobs:
                       if (imgs.isEmpty()) throw new Exception("fotoğraf okunamadı");
                       String txt0 = getIntent().getStringExtra("text") == null ? "" : getIntent().getStringExtra("text").trim();
                       StringBuilder eb = new StringBuilder(); for (String e : embeds) eb.append(e).append('\n');
-                      String name = txt0.isEmpty() ? "Foto " + ts : Store.safe(txt0.split("\n")[0]);
-                      File same = txt0.isEmpty() ? null : Store.findPano(this, txt0.split("\n")[0]);
+                      String[] at = txt0.isEmpty() ? null : Store.atResolve(this, "", txt0);
+                      String ttl, body;
+                      if (at != null) { ttl = at[0]; body = at[1]; }
+                      else if (!txt0.isEmpty()) { int nl = txt0.indexOf('\n'); ttl = (nl < 0 ? txt0 : txt0.substring(0, nl)).trim(); body = nl < 0 ? "" : txt0.substring(nl + 1).trim(); }
+                      else { ttl = ""; body = ""; }
+                      File same = ttl.isEmpty() ? null : Store.findPano(this, ttl);
                       final File note;
                       if (same != null) {
                           // aynı adlı not varsa yeni not açmak yerine ona ekle
                           note = same;
-                          String rest = txt0.contains("\n") ? txt0.substring(txt0.indexOf('\n') + 1).trim() : "";
-                          if (!ShareActivity.appendTo(note, rest, eb.toString(), null)) throw new Exception("yazılamadı");
-                          Toast.makeText(this, "“" + name + "” notuna eklendi, yazı okunuyor…", Toast.LENGTH_SHORT).show();
+                          if (!ShareActivity.appendTo(note, body, eb.toString(), null)) throw new Exception("yazılamadı");
+                          Toast.makeText(this, "“" + Store.findTitle(this, ttl) + "” notuna eklendi, yazı okunuyor…", Toast.LENGTH_SHORT).show();
                       } else {
-                          note = Store.unique(new File(root, "Pano"), name);
-                          if (!Store.write(note, (txt0.isEmpty() ? "" : txt0 + "\n\n") + eb)) throw new Exception("yazılamadı");
-                          Toast.makeText(this, "Pano'ya eklendi, yazı okunuyor…", Toast.LENGTH_SHORT).show();
+                          note = Store.unique(new File(root, "Pano"), ttl.isEmpty() ? "Foto " + ts : Store.safe(ttl));
+                          String fm = ttl.isEmpty() ? "" : "---\ntitle: " + ShareActivity.yaml(ttl) + "\n---\n";
+                          if (!Store.write(note, fm + (body.isEmpty() ? "" : body + "\n\n") + eb)) throw new Exception("yazılamadı");
+                          Toast.makeText(this, ttl.isEmpty() ? "Pano'ya eklendi, yazı okunuyor…" : "“" + ttl + "” notu açıldı, yazı okunuyor…", Toast.LENGTH_SHORT).show();
                       }
                       final android.content.Context app = getApplicationContext();
                       for (int k = 0; k < imgs.size(); k++) {
@@ -2612,8 +2616,11 @@ jobs:
                       public void onTextChanged(CharSequence s, int a, int b, int c) { }
                       public void afterTextChanged(android.text.Editable s) {
                           String t = s.toString().trim();
-                          boolean ex = !t.isEmpty() && Store.findPano(ShareActivity.this, t) != null;
-                          same.setText("↪ Bu adda not var, içine eklenecek");
+                          String[] at = t.isEmpty() ? null : Store.atResolve(ShareActivity.this, t, "");
+                          String nm = at != null ? at[0] : t;
+                          boolean ex = !nm.isEmpty() && Store.findPano(ShareActivity.this, nm) != null;
+                          same.setText(ex ? "↪ “" + Store.findTitle(ShareActivity.this, nm) + "” notuna eklenecek" : "＋ “" + nm + "” adında yeni not açılacak");
+                          ex = ex || (at != null);
                           same.setVisibility(ex ? android.view.View.VISIBLE : android.view.View.GONE);
                       }
                   };
@@ -2765,6 +2772,7 @@ jobs:
                       embeds.add("![[ekler/" + id + "]]"); files.add(img);
                   }
                   if (text.isEmpty() && embeds.isEmpty() && title.isEmpty()) return false;
+                  { String[] at = Store.atResolve(app, title, text); if (at != null) { title = at[0]; text = at[1]; } }
                   String ts = new SimpleDateFormat("yyyy-MM-dd'T'HH:mm", Locale.US).format(new Date());
                   StringBuilder sb = new StringBuilder("---\n");
                   if (!title.isEmpty()) sb.append("title: ").append(yaml(title)).append('\n');
@@ -2958,6 +2966,47 @@ jobs:
                       else if (f.getName().substring(0, f.getName().length() - 3).toLowerCase(TR).equals(wantF)) return f;
                   }
                   return null;
+              }
+
+              /** "kitap Yüzüklerin…" gibi bir metnin başındaki en uzun var olan Pano başlığını bulur: {başlık, kalan} */
+              static String[] bestTitle(Context c, String s) {
+                  File[] fs = new File(root(c), "Pano").listFiles();
+                  String ls = s.trim().toLowerCase(TR), bestT = null;
+                  if (fs != null) for (File f : fs) {
+                      if (!f.isFile() || !f.getName().endsWith(".md")) continue;
+                      String ft = fmTitle(read(f));
+                      if (ft == null || ft.trim().isEmpty()) ft = f.getName().substring(0, f.getName().length() - 3);
+                      String lt = ft.trim().toLowerCase(TR);
+                      if (lt.isEmpty()) continue;
+                      if (ls.startsWith(lt) && (ls.length() == lt.length() || Character.isWhitespace(ls.charAt(lt.length())) || ls.charAt(lt.length()) == ':') && (bestT == null || lt.length() > bestT.length())) bestT = ft.trim();
+                  }
+                  if (bestT == null) return null;
+                  return new String[]{bestT, s.trim().substring(Math.min(s.trim().length(), bestT.length())).replaceFirst("^\\s*[:：\\-–]?\\s*", "").trim()};
+              }
+
+              /** Başlık/metindeki "@ad" ya da var olan bir not adını çözer → {başlık, metin}; çözülecek bir şey yoksa null. */
+              static String[] atResolve(Context c, String title, String text) {
+                  String t = title == null ? "" : title.trim(), x = text == null ? "" : text.trim();
+                  String s = null, more = "";
+                  if (t.startsWith("@") && t.length() > 1) { s = t.substring(1); more = x; }
+                  else if (t.isEmpty() && x.startsWith("@") && x.length() > 1) { int nl = x.indexOf('\n'); s = (nl < 0 ? x : x.substring(0, nl)).substring(1); more = nl < 0 ? "" : x.substring(nl + 1).trim(); }
+                  if (s != null) {
+                      String[] b = bestTitle(c, s);
+                      String nt, rest;
+                      if (b != null) { nt = b[0]; rest = b[1]; }
+                      else { String[] p = s.trim().split("\\s+", 2); nt = p[0]; rest = p.length > 1 ? p[1] : ""; }
+                      return new String[]{nt, (rest + (rest.isEmpty() || more.isEmpty() ? "" : "\n") + more).trim()};
+                  }
+                  if (t.isEmpty() && !x.isEmpty()) {
+                      int nl = x.indexOf('\n'); String fl = (nl < 0 ? x : x.substring(0, nl)).trim();
+                      if (findPano(c, fl) != null) return new String[]{fl, nl < 0 ? "" : x.substring(nl + 1).trim()};
+                  }
+                  return null;
+              }
+
+              static String findTitle(Context c, String name) {
+                  File f = findPano(c, name); if (f == null) return name;
+                  String ft = fmTitle(read(f)); return ft != null && !ft.trim().isEmpty() ? ft.trim() : f.getName().replaceAll("\\.md$", "");
               }
 
               static boolean addNote(Context c, String text) {
