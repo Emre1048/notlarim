@@ -1602,6 +1602,10 @@ jobs:
                   s.setAllowFileAccess(false);
                   s.setMediaPlaybackRequiresUserGesture(false);
                   s.setTextZoom(getSharedPreferences("n", MODE_PRIVATE).getInt("zoom", 100));
+                  // akıcılık: donanım hızlandırma, ekran dışını önceden çiz, işleyiciye öncelik
+                  try { s.setOffscreenPreRaster(true); } catch (Throwable e) { }
+                  web.setLayerType(android.view.View.LAYER_TYPE_HARDWARE, null);
+                  if (android.os.Build.VERSION.SDK_INT >= 26) try { web.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, true); } catch (Throwable e) { }
                   web.setWebViewClient(new WebViewClient() {
                       @Override
                       public WebResourceResponse shouldInterceptRequest(WebView v, WebResourceRequest r) { return loader.shouldInterceptRequest(r.getUrl()); }
