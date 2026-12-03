@@ -71,6 +71,7 @@ jobs:
               <activity android:name=".InputActivity" android:exported="false" android:theme="@style/Alt" android:excludeFromRecents="true" android:taskAffinity=".giris"
                   android:windowSoftInputMode="stateAlwaysVisible|adjustResize" />
               <activity android:name=".NoteActivity" android:exported="false" android:theme="@style/Alt" android:excludeFromRecents="true" android:taskAffinity=".not" />
+              <activity android:name=".PanoPick" android:exported="false" android:theme="@android:style/Theme.Translucent.NoTitleBar" android:excludeFromRecents="true" android:taskAffinity=".sec" />
               <activity android:name=".DeckActivity" android:exported="false" android:theme="@android:style/Theme.Translucent.NoTitleBar" android:excludeFromRecents="true" android:taskAffinity=".sec" />
               <activity android:name=".PickActivity" android:exported="false" android:theme="@android:style/Theme.Material.Light.NoActionBar" android:excludeFromRecents="true" android:taskAffinity=".sec" />
               <activity android:name=".CaptureActivity" android:exported="false" android:theme="@style/Alt" android:excludeFromRecents="true" android:taskAffinity=".yakala" />
@@ -113,6 +114,10 @@ jobs:
                 <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_counters_info" />
               </receiver>
               <receiver android:name=".CardNotify" android:exported="false" />
+              <receiver android:name=".PanoWidget" android:exported="false" android:label="Notlarım: Pano">
+                <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
+                <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_pano_info" />
+              </receiver>
               <receiver android:name=".MandalaWidget" android:exported="false" android:label="Notlarım: Mandala">
                 <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
                 <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_mandala_info" />
@@ -154,6 +159,9 @@ jobs:
                       if (r != null) Toast.makeText(this, r, Toast.LENGTH_SHORT).show();
                       Store.updateAll(this);
                       Reminders.scheduleAsync(this);
+                  } else if ("ptick".equals(op)) {
+                      try { Store.panoTick(this, path, Integer.parseInt(in.getStringExtra("tid"))); } catch (Exception e) { }
+                      Store.updateAll(this);
                   } else if ("mtick".equals(op)) {
                       String r = Store.mtick(this, in.getStringExtra("tid"));
                       if (r != null) Toast.makeText(this, r, Toast.LENGTH_SHORT).show();
@@ -1262,7 +1270,7 @@ jobs:
                   @Override public void onDestroy() {}
                   @Override public int getCount() { return rows.size(); }
                   @Override public RemoteViews getLoadingView() { return null; }
-                  @Override public int getViewTypeCount() { return 4; }
+                  @Override public int getViewTypeCount() { return 6; }
                   @Override public long getItemId(int p) { return p; }
                   @Override public boolean hasStableIds() { return false; }
 
@@ -1271,7 +1279,32 @@ jobs:
                       List<Row> out = new ArrayList<>();
                       sc = Store.scale(c);
                       try {
-                          if (kind.equals("counters")) {
+                          if (kind.equals("pano")) {
+                              String fl = c.getSharedPreferences("n", Context.MODE_PRIVATE).getString("pw_f_" + wid, "");
+                              java.util.regex.Pattern ck = java.util.regex.Pattern.compile("^\\s*(?:[-*+]|\\d+\\.)\\s+\\[( |x|X)\\]\\s*(.*)$");
+                              java.util.regex.Pattern rp = java.util.regex.Pattern.compile("📅\\s?(\\d{4}-\\d{2}-\\d{2})(?:\\s*⏰\\s?(\\d{1,2}:\\d{2}))?");
+                              int nn = 0;
+                              for (Store.PNote n : Store.pano(c)) {
+                                  if (fl.equals("*pin") && !n.pinned) continue;
+                                  if (fl.startsWith("t:")) { boolean ok = false; for (String t : n.tags) if (t.equalsIgnoreCase(fl.substring(2))) ok = true; if (!ok) continue; }
+                                  if (fl.startsWith("n:") && !n.path.equals(fl.substring(2))) continue;
+                                  if (++nn > 30) break;
+                                  StringBuilder sb = new StringBuilder(); List<Row> its = new ArrayList<>(); int ci = -1, bl = 0;
+                                  for (String l : n.body.split("\n")) {
+                                      java.util.regex.Matcher m = ck.matcher(l);
+                                      if (m.matches()) {
+                                          ci++;
+                                          if (its.size() >= 15) continue;
+                                          Row r = new Row(); r.title = m.group(2).replaceAll("\\s*(📅|⏰)\\s?\\S+", "").trim(); r.tid = String.valueOf(ci); r.path = n.path; r.pri = m.group(1).equals(" ") ? 4 : 0; r.tab = "pano";
+                                          java.util.regex.Matcher rm = rp.matcher(m.group(2));
+                                          r.big = rm.find() ? "⏰ " + (rm.group(1).equals(Store.today()) ? "Bugün" : rm.group(1).substring(8) + "." + rm.group(1).substring(5, 7)) + (rm.group(2) != null ? " " + rm.group(2) : "") : "";
+                                          its.add(r);
+                                      } else if (!l.trim().isEmpty() && bl < 5) { sb.append(l.replaceAll("^\\s*[-*+]\\s+", "• ").replaceAll("^#+\\s*", "").replaceAll("\\*\\*|__|==|~~", "")).append('\n'); bl++; }
+                                  }
+                                  Row h = new Row(); h.big = "note"; h.title = n.title.isEmpty() ? "" : (n.pinned ? "📌 " : "") + n.title; h.snip = sb.toString().trim(); h.path = n.path; h.col = n.color; h.tab = "pano";
+                                  out.add(h); out.addAll(its);
+                              }
+                          } else if (kind.equals("counters")) {
                               for (Store.Counter k : Store.counters(c)) {
                                   Row r = new Row(); r.title = (k.pin ? "📌 " : "") + k.title; r.big = k.big; r.snip = k.sub; r.tab = "gorevler"; out.add(r);
                               }
@@ -1354,6 +1387,33 @@ jobs:
                           v.setTextViewText(R.id.h_text, r.title);
                           v.setTextViewTextSize(R.id.h_text, TypedValue.COMPLEX_UNIT_SP, 13 * sc);
                           v.setOnClickFillInIntent(R.id.h_text, fill);
+                      } else if (kind.equals("pano") && "note".equals(r.big)) {
+                          v = new RemoteViews(c.getPackageName(), R.layout.w_pnote);
+                          v.setTextViewText(R.id.pn_title, r.title);
+                          v.setViewVisibility(R.id.pn_title, r.title.isEmpty() ? View.GONE : View.VISIBLE);
+                          v.setTextViewText(R.id.pn_body, r.snip);
+                          v.setViewVisibility(R.id.pn_body, r.snip.isEmpty() ? View.GONE : View.VISIBLE);
+                          v.setTextViewTextSize(R.id.pn_title, TypedValue.COMPLEX_UNIT_SP, 16 * sc);
+                          v.setTextViewTextSize(R.id.pn_body, TypedValue.COMPLEX_UNIT_SP, 14 * sc);
+                          int col = 0xFFB8B8B8; try { if (r.col != null) col = Color.parseColor(r.col); } catch (Exception e) { }
+                          v.setInt(R.id.pn_strip, "setBackgroundColor", col);
+                          v.setOnClickFillInIntent(R.id.pn_root, new Intent().putExtra("path", r.path).putExtra("tab", "pano").putExtra("direct", true));
+                      } else if (kind.equals("pano")) {
+                          v = new RemoteViews(c.getPackageName(), R.layout.w_task);
+                          boolean pd = r.pri == 0;
+                          SpannableString ps = new SpannableString(r.title == null ? "" : r.title);
+                          if (pd) ps.setSpan(new android.text.style.StrikethroughSpan(), 0, ps.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                          v.setTextViewText(R.id.k_text, ps);
+                          v.setImageViewResource(R.id.k_chk, pd ? R.drawable.chk_done : R.drawable.chk_p4);
+                          v.setViewVisibility(R.id.k_sub, View.GONE);
+                          v.setTextViewText(R.id.k_proj, r.big == null ? "" : r.big);
+                          v.setTextViewTextSize(R.id.k_text, TypedValue.COMPLEX_UNIT_SP, 14.5f * sc);
+                          v.setTextColor(R.id.k_text, pd ? 0xFF9A9A9A : 0xFF202020);
+                          float pdd = c.getResources().getDisplayMetrics().density;
+                          v.setViewPadding(R.id.k_body, 0, Math.round(5 * pdd), 0, Math.round(5 * pdd));
+                          v.setViewPadding(R.id.k_chk, Math.round(22 * pdd), Math.round(8 * pdd), Math.round(12 * pdd), Math.round(8 * pdd));
+                          v.setOnClickFillInIntent(R.id.k_chk, new Intent().putExtra("op", "ptick").putExtra("path", r.path).putExtra("tid", r.tid));
+                          v.setOnClickFillInIntent(R.id.k_body, new Intent().putExtra("path", r.path).putExtra("tab", "pano").putExtra("direct", true));
                       } else if (kind.equals("mandala")) {
                           v = new RemoteViews(c.getPackageName(), R.layout.w_task);
                           boolean dn = r.pri == 0;
@@ -1833,6 +1893,149 @@ jobs:
               }
           }
           EOF_NOTLARIM
+          cat > "app/src/main/java/com/emre/notlarim/PanoPick.java" <<'EOF_NOTLARIM'
+          package com.emre.notlarim;
+
+          import android.app.Activity;
+          import android.appwidget.AppWidgetManager;
+          import android.content.ComponentName;
+          import android.content.Intent;
+          import android.graphics.Color;
+          import android.graphics.Typeface;
+          import android.graphics.drawable.GradientDrawable;
+          import android.os.Bundle;
+          import android.view.Gravity;
+          import android.widget.FrameLayout;
+          import android.widget.LinearLayout;
+          import android.widget.ScrollView;
+          import android.widget.TextView;
+
+          import java.util.ArrayList;
+          import java.util.LinkedHashMap;
+          import java.util.List;
+          import java.util.Map;
+
+          /** Pano widget'ı ne göstersin: tüm notlar, sabitlenenler, bir etiket ya da tek bir not. */
+          public class PanoPick extends Activity {
+              float dp; int wid;
+              int px(float v) { return Math.round(v * dp); }
+
+              @Override
+              protected void onCreate(Bundle b) {
+                  super.onCreate(b);
+                  dp = getResources().getDisplayMetrics().density;
+                  wid = getIntent().getIntExtra("wid", 0);
+                  FrameLayout root = new FrameLayout(this);
+                  root.setBackgroundColor(0x66000000);
+                  root.setOnClickListener(v -> finish());
+                  LinearLayout box = new LinearLayout(this);
+                  box.setOrientation(LinearLayout.VERTICAL); box.setClickable(true);
+                  box.setPadding(px(18), px(16), px(18), px(12));
+                  GradientDrawable bg = new GradientDrawable(); bg.setColor(Color.WHITE); bg.setCornerRadius(px(22)); box.setBackground(bg);
+                  TextView h = new TextView(this); h.setText("Widget'ta hangi notlar görünsün?"); h.setTextSize(19); h.setTypeface(Typeface.DEFAULT_BOLD); h.setTextColor(0xFF202020); h.setPadding(px(4), 0, 0, px(8));
+                  box.addView(h);
+                  ScrollView sv = new ScrollView(this);
+                  LinearLayout list = new LinearLayout(this); list.setOrientation(LinearLayout.VERTICAL);
+                  sv.addView(list);
+                  box.addView(sv, new LinearLayout.LayoutParams(-1, 0, 1));
+                  FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(-1, (int) (getResources().getDisplayMetrics().heightPixels * 0.72), Gravity.CENTER);
+                  lp.setMargins(px(18), px(18), px(18), px(18));
+                  root.addView(box, lp);
+                  setContentView(root);
+                  new Thread(() -> {
+                      List<Store.PNote> ns = Store.pano(this);
+                      Map<String, Integer> tags = new LinkedHashMap<>(); int pin = 0;
+                      for (Store.PNote n : ns) { if (n.pinned) pin++; for (String t : n.tags) tags.put(t, (tags.containsKey(t) ? tags.get(t) : 0) + 1); }
+                      final int fp = pin;
+                      runOnUiThread(() -> {
+                          String cur = getSharedPreferences("n", MODE_PRIVATE).getString("pw_f_" + wid, "");
+                          add(list, "", "🗒  Tüm notlar", ns.size() + " not", cur, "");
+                          add(list, "*pin", "📌  Sabitlenenler", fp + " not", cur, "");
+                          if (!tags.isEmpty()) head(list, "ETİKETLER");
+                          List<String> tk = new ArrayList<>(tags.keySet()); java.util.Collections.sort(tk, java.text.Collator.getInstance(new java.util.Locale("tr")));
+                          for (String t : tk) add(list, "t:" + t, "#" + t, tags.get(t) + " not", cur, "");
+                          head(list, "TEK NOT");
+                          for (Store.PNote n : ns) {
+                              String t = n.title.isEmpty() ? (n.body.length() > 40 ? n.body.substring(0, 40) + "…" : n.body).replace('\n', ' ') : n.title;
+                              add(list, "n:" + n.path, "📄  " + t, n.tags.isEmpty() ? "" : "#" + String.join(" #", n.tags), cur, t);
+                          }
+                      });
+                  }).start();
+              }
+
+              void head(LinearLayout list, String s) {
+                  TextView t = new TextView(this); t.setText(s); t.setTextSize(12.5f); t.setTypeface(Typeface.DEFAULT_BOLD); t.setTextColor(0xFFB06000); t.setPadding(px(6), px(14), 0, px(4));
+                  list.addView(t);
+              }
+
+              void add(LinearLayout list, String key, String title, String sub, String cur, String name) {
+                  LinearLayout r = new LinearLayout(this); r.setOrientation(LinearLayout.VERTICAL); r.setPadding(px(14), px(10), px(14), px(10));
+                  boolean on = key.equals(cur);
+                  GradientDrawable g = new GradientDrawable(); g.setCornerRadius(px(14)); g.setColor(on ? 0xFFFFF1C2 : 0xFFF6F6F6); r.setBackground(g);
+                  TextView a = new TextView(this); a.setText(title + (on ? "   ✓" : "")); a.setTextSize(16); a.setTextColor(0xFF202020); a.setTypeface(on ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT); a.setMaxLines(2);
+                  r.addView(a);
+                  if (!sub.isEmpty()) { TextView s = new TextView(this); s.setText(sub); s.setTextSize(13); s.setTextColor(0xFF808080); s.setMaxLines(1); r.addView(s); }
+                  LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2); lp.bottomMargin = px(6);
+                  r.setOnClickListener(v -> {
+                      getSharedPreferences("n", MODE_PRIVATE).edit().putString("pw_f_" + wid, key).putString("pw_n_" + wid, name).apply();
+                      AppWidgetManager m = AppWidgetManager.getInstance(this);
+                      int[] ids = m.getAppWidgetIds(new ComponentName(this, PanoWidget.class));
+                      sendBroadcast(new Intent(this, PanoWidget.class).setAction(AppWidgetManager.ACTION_APPWIDGET_UPDATE).putExtra(AppWidgetManager.EXTRA_APPWIDGET_IDS, ids));
+                      finish();
+                  });
+                  list.addView(r, lp);
+              }
+          }
+          EOF_NOTLARIM
+          cat > "app/src/main/java/com/emre/notlarim/PanoWidget.java" <<'EOF_NOTLARIM'
+          package com.emre.notlarim;
+
+          import android.appwidget.AppWidgetManager;
+          import android.appwidget.AppWidgetProvider;
+          import android.content.Context;
+          import android.content.Intent;
+          import android.net.Uri;
+          import android.widget.RemoteViews;
+
+          /** Ana ekranda Pano: seçtiğin etiketteki / sabitli / tek bir not; kutucuklar widget'tan işaretlenir. */
+          public class PanoWidget extends AppWidgetProvider {
+              static final String REF = "com.emre.notlarim.PREF";
+
+              @Override
+              public void onReceive(Context c, Intent i) {
+                  super.onReceive(c, i);
+                  if (REF.equals(i.getAction())) Store.updateAll(c);
+              }
+
+              static String label(Context c, int id) {
+                  String f = c.getSharedPreferences("n", Context.MODE_PRIVATE).getString("pw_f_" + id, "");
+                  if (f.isEmpty()) return "Tüm notlar";
+                  if (f.equals("*pin")) return "📌 Sabitlenenler";
+                  if (f.startsWith("t:")) return "#" + f.substring(2);
+                  if (f.startsWith("n:")) { String n = c.getSharedPreferences("n", Context.MODE_PRIVATE).getString("pw_n_" + id, ""); return n.isEmpty() ? "Not" : n; }
+                  return f;
+              }
+
+              @Override
+              public void onUpdate(Context c, AppWidgetManager m, int[] ids) {
+                  for (int id : ids) {
+                      RemoteViews v = new RemoteViews(c.getPackageName(), R.layout.widget_pano);
+                      v.setTextViewText(R.id.pw_sel, label(c, id) + " ⌄");
+                      v.setOnClickPendingIntent(R.id.pw_sel, W.act(c, PanoPick.class, 9300 + id, id));
+                      v.setOnClickPendingIntent(R.id.pw_logo, W.app(c, "pano", 93));
+                      v.setOnClickPendingIntent(R.id.pw_add, W.input(c, "not", 94));
+                      v.setOnClickPendingIntent(R.id.pw_ref, W.bc(c, PanoWidget.class, REF, 95, null));
+                      Intent si = new Intent(c, ListService.class).putExtra("kind", "pano").putExtra("wid", id);
+                      si.setData(Uri.parse("notlarim://pano/" + id));
+                      v.setRemoteAdapter(R.id.pw_list, si);
+                      v.setEmptyView(R.id.pw_list, R.id.pw_empty);
+                      v.setPendingIntentTemplate(R.id.pw_list, W.template(c, 9400 + id));
+                      m.updateAppWidget(id, v);
+                  }
+                  m.notifyAppWidgetViewDataChanged(ids, R.id.pw_list);
+              }
+          }
+          EOF_NOTLARIM
           cat > "app/src/main/java/com/emre/notlarim/PickActivity.java" <<'EOF_NOTLARIM'
           package com.emre.notlarim;
 
@@ -2038,6 +2241,24 @@ jobs:
                           it.title = "⏰ " + tm.group(1) + ":" + tm.group(2) + " · Görev";
                           it.body = Store.cleanTask(l);
                           it.tab = "gorevler";
+                          out.add(it);
+                      }
+                  }
+                  File[] ps = new File(Store.root(c), "Pano").listFiles();
+                  if (ps != null) for (File f : ps) {
+                      if (!f.isFile() || !f.getName().endsWith(".md")) continue;
+                      String raw = Store.read(f);
+                      if (!raw.contains("⏰")) continue;
+                      String ft = Store.fmTitle(raw), nt = ft != null && !ft.isEmpty() ? ft : f.getName().replaceAll("\\.md$", "");
+                      for (String l : Store.stripFm(raw).split("\n")) {
+                          if (!l.matches("^\\s*[-*+] \\[ \\] .*")) continue;
+                          Matcher dm = dp.matcher(l), tm = tp.matcher(l);
+                          if (!dm.find() || !tm.find()) continue;
+                          Item it = new Item();
+                          it.at = at(dm.group(1), Integer.parseInt(tm.group(1)), Integer.parseInt(tm.group(2)));
+                          it.title = "⏰ " + nt;
+                          it.body = Store.cleanTask(l.replaceFirst("^\\s*[-*+] ", "- "));
+                          it.tab = "pano";
                           out.add(it);
                       }
                   }
@@ -2541,6 +2762,61 @@ jobs:
                   return write(f, String.join("\n", L)) ? msg : "Kaydedilemedi";
               }
 
+              /* ---------- Pano notları (widget) ---------- */
+              static class PNote { String title, body, path, color; boolean pinned; long updated; List<String> tags = new ArrayList<>(); }
+              static List<PNote> pano(Context c) {
+                  List<PNote> out = new ArrayList<>();
+                  File[] fs = new File(root(c), "Pano").listFiles();
+                  if (fs == null) return out;
+                  Pattern tg = Pattern.compile("(?:^|[\\s(])#([\\p{L}\\p{N}_\\-/]+)");
+                  for (File f : fs) {
+                      if (!f.isFile() || !f.getName().endsWith(".md")) continue;
+                      String raw = read(f);
+                      PNote n = new PNote(); n.path = f.getAbsolutePath();
+                      String ft = fmTitle(raw); n.title = ft == null ? "" : ft;
+                      String head = raw.startsWith("---") && raw.indexOf("\n---", 4) > 0 ? raw.substring(0, raw.indexOf("\n---", 4)) : "";
+                      n.pinned = head.matches("(?s).*\\npinned:\\s*true.*");
+                      Matcher um = Pattern.compile("\\nupdated:\\s*(\\d+)").matcher(head); n.updated = um.find() ? Long.parseLong(um.group(1)) : f.lastModified();
+                      Matcher cm = Pattern.compile("\\ncolor:\\s*\"?(#[0-9a-fA-F]{6})").matcher(head); n.color = cm.find() ? cm.group(1) : null;
+                      Matcher tm = Pattern.compile("\\ntags:\\s*\\[(.*)\\]").matcher(head);
+                      if (tm.find()) for (String x : tm.group(1).split(",")) { String y = x.trim().replaceAll("^[\"']|[\"']$", ""); if (!y.isEmpty() && !n.tags.contains(y)) n.tags.add(y); }
+                      String body = stripFm(raw).replaceAll("(?m)^!\\[\\[[^\\]]*\\]\\].*$", "").replaceAll("%%[^%]*%%", "").trim();
+                      Matcher hm = tg.matcher(n.title + "\n" + body);
+                      while (hm.find()) if (!n.tags.contains(hm.group(1))) n.tags.add(hm.group(1));
+                      n.body = body;
+                      if (n.title.isEmpty() && body.isEmpty()) continue;
+                      out.add(n);
+                  }
+                  Collections.sort(out, (a, b) -> a.pinned != b.pinned ? (a.pinned ? -1 : 1) : Long.compare(b.updated, a.updated));
+                  return out;
+              }
+              /** Pano notundaki n'inci kutucuğu işaretler/kaldırır; işaretlenen alta, kaldırılan yukarı gider. */
+              static boolean panoTick(Context c, String path, int idx) {
+                  File f = new File(path);
+                  String raw = read(f);
+                  int e = raw.startsWith("---") ? raw.indexOf("\n---", 4) : -1;
+                  int bs = e > 0 ? raw.indexOf('\n', e + 4) + 1 : 0;
+                  String head = raw.substring(0, bs);
+                  List<String> L = new ArrayList<>(java.util.Arrays.asList(raw.substring(bs).split("\n", -1)));
+                  Pattern ck = Pattern.compile("^(\\s*(?:[-*+]|\\d+\\.)\\s+)\\[( |x|X)\\](.*)$");
+                  int i = -1, k = -1;
+                  for (int j = 0; j < L.size(); j++) if (ck.matcher(L.get(j)).matches() && ++i == idx) { k = j; break; }
+                  if (k < 0) return false;
+                  Matcher m = ck.matcher(L.get(k)); m.matches();
+                  boolean was = !m.group(2).equals(" ");
+                  String ln = m.group(1) + (was ? "[ ]" : "[x]") + m.group(3);
+                  L.remove(k);
+                  int s = k, en = k - 1;
+                  while (s > 0 && ck.matcher(L.get(s - 1)).matches()) s--;
+                  while (en + 1 < L.size() && ck.matcher(L.get(en + 1)).matches()) en++;
+                  int pos;
+                  if (!was) pos = en + 1;
+                  else { pos = s; for (int j = s; j <= en; j++) { Matcher x = ck.matcher(L.get(j)); if (x.matches() && x.group(2).equals(" ")) pos = j + 1; } }
+                  L.add(pos, ln);
+                  String upd = head.replaceAll("(?m)^updated:.*$", "updated: " + System.currentTimeMillis());
+                  return write(f, upd + String.join("\n", L));
+              }
+
               /* ---------- Mandala ---------- */
               static class MItem { String id, t; int n; }
               static class MBlock { String id, name; List<MItem> items = new ArrayList<>(); }
@@ -3028,12 +3304,12 @@ jobs:
 
               static void updateAll(Context c) {
                   AppWidgetManager m = AppWidgetManager.getInstance(c);
-                  for (Class<?> k : new Class<?>[]{TodayWidget.class, SearchWidget.class, CardWidget.class, CounterWidget.class, MandalaWidget.class}) {
+                  for (Class<?> k : new Class<?>[]{TodayWidget.class, SearchWidget.class, CardWidget.class, CounterWidget.class, MandalaWidget.class, PanoWidget.class}) {
                       int[] ids = m.getAppWidgetIds(new ComponentName(c, k));
                       if (ids.length == 0) continue;
                       Intent i = new Intent(c, k).setAction(AppWidgetManager.ACTION_APPWIDGET_UPDATE).putExtra(AppWidgetManager.EXTRA_APPWIDGET_IDS, ids);
                       c.sendBroadcast(i);
-                      if (k == TodayWidget.class) m.notifyAppWidgetViewDataChanged(ids, R.id.t_list); else if (k == SearchWidget.class) m.notifyAppWidgetViewDataChanged(ids, R.id.s_list); else if (k == CounterWidget.class) m.notifyAppWidgetViewDataChanged(ids, R.id.c_list); else if (k == MandalaWidget.class) m.notifyAppWidgetViewDataChanged(ids, R.id.m_list);
+                      if (k == TodayWidget.class) m.notifyAppWidgetViewDataChanged(ids, R.id.t_list); else if (k == SearchWidget.class) m.notifyAppWidgetViewDataChanged(ids, R.id.s_list); else if (k == CounterWidget.class) m.notifyAppWidgetViewDataChanged(ids, R.id.c_list); else if (k == MandalaWidget.class) m.notifyAppWidgetViewDataChanged(ids, R.id.m_list); else if (k == PanoWidget.class) m.notifyAppWidgetViewDataChanged(ids, R.id.pw_list);
                   }
               }
           }
@@ -3176,6 +3452,12 @@ jobs:
             <path android:fillColor="#FFD24D" android:pathData="M10.3,10.3h3.4v3.4h-3.4z"/>
           </vector>
           EOF_NOTLARIM
+          cat > "app/src/main/res/drawable/p_logo.xml" <<'EOF_NOTLARIM'
+          <vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="28dp" android:height="28dp" android:viewportWidth="24" android:viewportHeight="24">
+            <path android:fillColor="#F6B400" android:pathData="M5,2h14a3,3 0 0 1 3,3v14a3,3 0 0 1 -3,3H5a3,3 0 0 1 -3,-3V5a3,3 0 0 1 3,-3z"/>
+            <path android:fillColor="#FFFFFF" android:pathData="M6.5,6.5h7v5h-7zM10.5,12.5h7v5h-7z"/>
+          </vector>
+          EOF_NOTLARIM
           cat > "app/src/main/res/drawable/t_add.xml" <<'EOF_NOTLARIM'
           <vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="34dp" android:height="34dp" android:viewportWidth="24" android:viewportHeight="24">
             <path android:fillColor="#DC4C3E" android:pathData="M12,1a11,11 0 1 0 0,22a11,11 0 1 0 0,-22z"/>
@@ -3259,6 +3541,17 @@ jobs:
               <TextView android:id="@+id/i_right" android:layout_width="0dp" android:layout_weight="45" android:layout_height="match_parent"/>
             </LinearLayout>
           </FrameLayout>
+          EOF_NOTLARIM
+          cat > "app/src/main/res/layout/w_pnote.xml" <<'EOF_NOTLARIM'
+          <?xml version="1.0" encoding="utf-8"?>
+          <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android" android:id="@+id/pn_root" android:layout_width="match_parent" android:layout_height="wrap_content"
+              android:orientation="horizontal" android:paddingTop="10dp">
+            <TextView android:id="@+id/pn_strip" android:layout_width="4dp" android:layout_height="match_parent" android:layout_marginStart="12dp" android:background="#B8B8B8"/>
+            <LinearLayout android:layout_width="0dp" android:layout_weight="1" android:layout_height="wrap_content" android:orientation="vertical" android:paddingStart="10dp" android:paddingEnd="12dp" android:paddingTop="2dp" android:paddingBottom="2dp">
+              <TextView android:id="@+id/pn_title" android:layout_width="match_parent" android:layout_height="wrap_content" android:textColor="#202020" android:textSize="16sp" android:textStyle="bold" android:maxLines="2" android:ellipsize="end"/>
+              <TextView android:id="@+id/pn_body" android:layout_width="match_parent" android:layout_height="wrap_content" android:textColor="#555555" android:textSize="14sp" android:maxLines="6" android:ellipsize="end" android:layout_marginTop="2dp"/>
+            </LinearLayout>
+          </LinearLayout>
           EOF_NOTLARIM
           cat > "app/src/main/res/layout/w_task.xml" <<'EOF_NOTLARIM'
           <?xml version="1.0" encoding="utf-8"?>
@@ -3364,6 +3657,28 @@ jobs:
             </LinearLayout>
           </FrameLayout>
           EOF_NOTLARIM
+          cat > "app/src/main/res/layout/widget_pano.xml" <<'EOF_NOTLARIM'
+          <?xml version="1.0" encoding="utf-8"?>
+          <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android" android:layout_width="match_parent" android:layout_height="match_parent">
+            <ImageView android:layout_width="match_parent" android:layout_height="match_parent" android:src="@drawable/t_bg" android:scaleType="fitXY" android:contentDescription="@null"/>
+            <LinearLayout android:layout_width="match_parent" android:layout_height="match_parent" android:orientation="vertical">
+              <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal" android:gravity="center_vertical"
+                  android:paddingStart="12dp" android:paddingEnd="6dp" android:paddingTop="8dp" android:paddingBottom="4dp">
+                <ImageView android:id="@+id/pw_logo" android:layout_width="28dp" android:layout_height="28dp" android:src="@drawable/p_logo" android:contentDescription="Pano"/>
+                <TextView android:id="@+id/pw_sel" android:layout_width="0dp" android:layout_weight="1" android:layout_height="wrap_content" android:layout_marginStart="10dp"
+                    android:text="Tüm notlar ⌄" android:textColor="#202020" android:textSize="17sp" android:textStyle="bold" android:maxLines="1" android:ellipsize="end"
+                    android:paddingTop="6dp" android:paddingBottom="6dp"/>
+                <TextView android:id="@+id/pw_ref" android:layout_width="40dp" android:layout_height="40dp" android:gravity="center" android:text="⟳" android:textColor="#808080" android:textSize="20sp"/>
+                <TextView android:id="@+id/pw_add" android:layout_width="40dp" android:layout_height="40dp" android:gravity="center" android:text="＋" android:textColor="#E8A300" android:textSize="24sp" android:textStyle="bold"/>
+              </LinearLayout>
+              <FrameLayout android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1">
+                <ListView android:id="@+id/pw_list" android:layout_width="match_parent" android:layout_height="match_parent" android:divider="@null" android:dividerHeight="0dp" android:paddingBottom="8dp" android:clipToPadding="false"/>
+                <TextView android:id="@+id/pw_empty" android:layout_width="match_parent" android:layout_height="match_parent" android:gravity="center" android:padding="16dp"
+                    android:textColor="#808080" android:textSize="14sp" android:text="Burada not yok. Başlığa dokunup başka bir seçim yap."/>
+              </FrameLayout>
+            </LinearLayout>
+          </FrameLayout>
+          EOF_NOTLARIM
           cat > "app/src/main/res/layout/widget_quick.xml" <<'EOF_NOTLARIM'
           <?xml version="1.0" encoding="utf-8"?>
           <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android" android:layout_width="match_parent" android:layout_height="match_parent"
@@ -3432,6 +3747,7 @@ jobs:
             <string name="w_today">Görevler: bugün ya da seçtiğin proje, tikleyebilirsin</string>
             <string name="w_search">Tüm uygulamalarda ara</string>
             <string name="w_cards">Defter kartlarını çalış</string>
+            <string name="w_pano">Pano notların: etikete, sabitlenene ya da tek nota göre; kutucukları işaretle</string>
             <string name="w_mandala">Mandala hedeflerin: bugün yaptıklarını işaretle</string>
             <string name="w_counters">Doğum günü, yıldönümü ve geri sayım sayaçları</string>
             <string name="w_smartadd">Akıllı ekle: yazdığın şeyi doğru yere koyar</string>
@@ -3488,6 +3804,11 @@ jobs:
           <appwidget-provider xmlns:android="http://schemas.android.com/apk/res/android" android:minWidth="250dp" android:minHeight="110dp"
               android:targetCellWidth="4" android:targetCellHeight="3" android:resizeMode="horizontal|vertical" android:widgetCategory="home_screen"
               android:initialLayout="@layout/widget_mandala" android:updatePeriodMillis="1800000" android:description="@string/w_mandala"/>
+          EOF_NOTLARIM
+          cat > "app/src/main/res/xml/widget_pano_info.xml" <<'EOF_NOTLARIM'
+          <appwidget-provider xmlns:android="http://schemas.android.com/apk/res/android" android:minWidth="250dp" android:minHeight="110dp"
+              android:targetCellWidth="4" android:targetCellHeight="3" android:resizeMode="horizontal|vertical" android:widgetCategory="home_screen"
+              android:initialLayout="@layout/widget_pano" android:updatePeriodMillis="1800000" android:description="@string/w_pano"/>
           EOF_NOTLARIM
           cat > "app/src/main/res/xml/widget_quick_info.xml" <<'EOF_NOTLARIM'
           <appwidget-provider xmlns:android="http://schemas.android.com/apk/res/android" android:minWidth="250dp" android:minHeight="50dp"
