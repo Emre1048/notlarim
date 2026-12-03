@@ -75,7 +75,7 @@ jobs:
               <activity android:name=".DeckActivity" android:exported="false" android:theme="@android:style/Theme.Translucent.NoTitleBar" android:excludeFromRecents="true" android:taskAffinity=".sec" />
               <activity android:name=".PickActivity" android:exported="false" android:theme="@android:style/Theme.Material.Light.NoActionBar" android:excludeFromRecents="true" android:taskAffinity=".sec" />
               <activity android:name=".CaptureActivity" android:exported="false" android:theme="@style/Alt" android:excludeFromRecents="true" android:taskAffinity=".yakala" />
-              <activity android:name=".ShareActivity" android:exported="true" android:label="Pano'ya ekle" android:theme="@android:style/Theme.Translucent.NoTitleBar"
+              <activity android:name=".ShareActivity" android:exported="true" android:label="Pano'ya ekle" android:theme="@style/Alt" android:windowSoftInputMode="adjustResize"
                   android:excludeFromRecents="true" android:taskAffinity=".paylas" android:noHistory="true">
                 <intent-filter>
                   <action android:name="android.intent.action.SEND" />
@@ -1295,7 +1295,7 @@ jobs:
                                       if (m.matches()) {
                                           ci++;
                                           if (its.size() >= 15) continue;
-                                          Row r = new Row(); r.title = m.group(2).replaceAll("\\s*(📅|⏰)\\s?\\S+", "").trim(); r.tid = String.valueOf(ci); r.path = n.path; r.pri = m.group(1).equals(" ") ? 4 : 0; r.tab = "pano";
+                                          Row r = new Row(); r.title = m.group(2).replaceAll("\\s*<!--[^>]*?-->", "").replaceAll("\\s*(📅|⏰)\\s?\\S+", "").replaceAll("</?(u|mark)>|\\*\\*|~~", "").trim(); r.tid = String.valueOf(ci); r.path = n.path; r.pri = m.group(1).equals(" ") ? 4 : 0; r.tab = "pano";
                                           java.util.regex.Matcher rm = rp.matcher(m.group(2));
                                           r.big = rm.find() ? "⏰ " + (rm.group(1).equals(Store.today()) ? "Bugün" : rm.group(1).substring(8) + "." + rm.group(1).substring(5, 7)) + (rm.group(2) != null ? " " + rm.group(2) : "") : "";
                                           its.add(r);
@@ -2404,6 +2404,18 @@ jobs:
           import android.graphics.BitmapFactory;
           import android.net.Uri;
           import android.os.Bundle;
+          import android.graphics.Color;
+          import android.graphics.Typeface;
+          import android.graphics.drawable.GradientDrawable;
+          import android.view.Gravity;
+          import android.view.View;
+          import android.view.WindowManager;
+          import android.widget.EditText;
+          import android.widget.FrameLayout;
+          import android.widget.ImageView;
+          import android.widget.LinearLayout;
+          import android.widget.ScrollView;
+          import android.widget.TextView;
           import android.widget.Toast;
 
           import com.google.mlkit.vision.common.InputImage;
@@ -2429,13 +2441,24 @@ jobs:
           public class ShareActivity extends Activity {
               static final Pattern URL = Pattern.compile("https?://[^\\s<>()\\[\\]\"'`]+");
 
+              float dp;
+              int px(float v) { return Math.round(v * dp); }
+              GradientDrawable round(int c, float r) { GradientDrawable g = new GradientDrawable(); g.setColor(c); g.setCornerRadius(px(r)); return g; }
+              EditText etTitle, etText, etTag;
+              LinearLayout chips, lpBox;
+              final List<String> sel = new ArrayList<>();
+              volatile JSONObject lpRes; volatile boolean lpDone;
+              List<Uri> imgs = new ArrayList<>();
+              String url;
+
               @Override
               protected void onCreate(Bundle b) {
                   super.onCreate(b);
+                  dp = getResources().getDisplayMetrics().density;
+                  getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_HIDDEN | WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
                   Intent in = getIntent();
                   String text = in.getStringExtra(Intent.EXTRA_TEXT), subject = in.getStringExtra(Intent.EXTRA_SUBJECT);
                   if (text == null && in.getCharSequenceExtra(Intent.EXTRA_TEXT) != null) text = in.getCharSequenceExtra(Intent.EXTRA_TEXT).toString();
-                  List<Uri> imgs = new ArrayList<>();
                   if (Intent.ACTION_SEND.equals(in.getAction())) {
                       Uri u = in.getParcelableExtra(Intent.EXTRA_STREAM);
                       if (u != null) imgs.add(u);
@@ -2445,8 +2468,147 @@ jobs:
                   }
                   if (imgs.isEmpty() && in.getClipData() != null && in.getType() != null && in.getType().startsWith("image/"))
                       for (int i = 0; i < in.getClipData().getItemCount(); i++) if (in.getClipData().getItemAt(i).getUri() != null) imgs.add(in.getClipData().getItemAt(i).getUri());
+                  text = text == null ? "" : text.trim(); subject = subject == null ? "" : subject.trim();
+                  // başlık / metin ayrımı (eski mantık)
+                  Matcher um = URL.matcher(text);
+                  url = um.find() ? um.group().replaceAll("[.,;:!?]+$", "") : null;
+                  String title = subject;
+                  if (title.isEmpty() && url != null && !text.equals(url)) {
+                      String before = text.substring(0, text.indexOf(url)).trim();
+                      if (!before.isEmpty() && before.length() < 120 && !before.contains("\n")) { title = before.replaceAll("[\\s:–-]+$", ""); text = text.substring(text.indexOf(url)).trim(); }
+                  }
+                  title = title.replaceAll("^[\\s\"“”'‘’«»]+|[\\s\"“”'‘’«»]+$", "");
+                  if (title.equals(url)) title = "";
+
+                  FrameLayout root = new FrameLayout(this);
+                  root.setOnClickListener(v -> finish());
+                  LinearLayout card = new LinearLayout(this);
+                  card.setOrientation(LinearLayout.VERTICAL); card.setClickable(true);
+                  card.setPadding(px(18), px(10), px(18), px(14));
+                  GradientDrawable bg = new GradientDrawable(); bg.setColor(Color.WHITE); bg.setCornerRadii(new float[]{px(26), px(26), px(26), px(26), 0, 0, 0, 0});
+                  card.setBackground(bg);
+                  View handle = new View(this); handle.setBackground(round(0xFFD9D9D9, 3));
+                  LinearLayout.LayoutParams hl = new LinearLayout.LayoutParams(px(38), px(5)); hl.gravity = Gravity.CENTER_HORIZONTAL; hl.bottomMargin = px(8);
+                  card.addView(handle, hl);
+                  LinearLayout top = new LinearLayout(this); top.setGravity(Gravity.CENTER_VERTICAL);
+                  TextView h = new TextView(this); h.setText("📌 Pano'ya kaydet"); h.setTextSize(18); h.setTypeface(Typeface.DEFAULT_BOLD); h.setTextColor(0xFF202020);
+                  top.addView(h, new LinearLayout.LayoutParams(0, -2, 1));
+                  card.addView(top);
+
+                  ScrollView sv = new ScrollView(this);
+                  LinearLayout body = new LinearLayout(this); body.setOrientation(LinearLayout.VERTICAL);
+                  sv.addView(body);
+                  // önizleme: fotoğraflar
+                  if (!imgs.isEmpty()) {
+                      android.widget.HorizontalScrollView hs = new android.widget.HorizontalScrollView(this);
+                      LinearLayout ir = new LinearLayout(this);
+                      for (Uri u : imgs) {
+                          try (InputStream is = getContentResolver().openInputStream(u)) {
+                              BitmapFactory.Options o = new BitmapFactory.Options(); o.inSampleSize = 4;
+                              Bitmap bm = BitmapFactory.decodeStream(is, null, o);
+                              if (bm == null) continue;
+                              ImageView iv = new ImageView(this); iv.setImageBitmap(bm); iv.setScaleType(ImageView.ScaleType.CENTER_CROP); iv.setClipToOutline(true); iv.setBackground(round(0xFFF0F0F0, 12));
+                              LinearLayout.LayoutParams il = new LinearLayout.LayoutParams(px(imgs.size() == 1 ? 300 : 130), px(imgs.size() == 1 ? 200 : 130)); il.rightMargin = px(8);
+                              ir.addView(iv, il);
+                          } catch (Exception e) { }
+                      }
+                      hs.addView(ir); LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2); lp.topMargin = px(10); body.addView(hs, lp);
+                  }
+                  // önizleme: bağlantı kartı (Keep gibi)
+                  if (url != null) {
+                      lpBox = new LinearLayout(this); lpBox.setGravity(Gravity.CENTER_VERTICAL); lpBox.setBackground(round(0xFFF2F2F2, 14));
+                      TextView w = new TextView(this); w.setText("🔗  Önizleme yükleniyor…\n" + url); w.setTextColor(0xFF606060); w.setTextSize(13); w.setPadding(px(14), px(12), px(14), px(12)); w.setMaxLines(3);
+                      lpBox.addView(w);
+                      LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2); lp.topMargin = px(10); body.addView(lpBox, lp);
+                      final String fu = url;
+                      new Thread(() -> { JSONObject r = LinkPreview.fetch(getApplicationContext(), fu); lpRes = r; lpDone = true; runOnUiThread(() -> showLp(r)); }).start();
+                  }
+                  etTitle = field(body, "Başlık", title, false);
+                  etTitle.setTypeface(Typeface.DEFAULT_BOLD); etTitle.setTextSize(18);
+                  etText = field(body, "Not ekle…", text, true);
+                  // etiketler
+                  TextView lh = new TextView(this); lh.setText("Etiketler"); lh.setTextSize(13); lh.setTextColor(0xFF808080); lh.setPadding(px(2), px(12), 0, px(6));
+                  body.addView(lh);
+                  android.widget.HorizontalScrollView chs = new android.widget.HorizontalScrollView(this); chs.setHorizontalScrollBarEnabled(false);
+                  chips = new LinearLayout(this); chs.addView(chips); body.addView(chs);
+                  etTag = new EditText(this); etTag.setHint("+ yeni etiket (Enter)"); etTag.setTextSize(15); etTag.setSingleLine(true); etTag.setTextColor(0xFF202020); etTag.setHintTextColor(0xFF9A9A9A);
+                  etTag.setBackground(round(0xFFF6F6F6, 12)); etTag.setPadding(px(12), px(8), px(12), px(8)); etTag.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_DONE);
+                  etTag.setOnEditorActionListener((v, a, e) -> { String t = etTag.getText().toString().replace("#", "").trim(); if (!t.isEmpty()) { if (!sel.contains(t)) sel.add(t); etTag.setText(""); drawChips(); } return true; });
+                  LinearLayout.LayoutParams tl = new LinearLayout.LayoutParams(-1, -2); tl.topMargin = px(8); body.addView(etTag, tl);
+                  card.addView(sv, new LinearLayout.LayoutParams(-1, 0, 1));
+                  // düğmeler
+                  LinearLayout bt = new LinearLayout(this); bt.setGravity(Gravity.END | Gravity.CENTER_VERTICAL); bt.setPadding(0, px(10), 0, 0);
+                  TextView cancel = new TextView(this); cancel.setText("Vazgeç"); cancel.setTextSize(15); cancel.setTextColor(0xFF606060); cancel.setPadding(px(18), px(12), px(18), px(12));
+                  cancel.setOnClickListener(v -> finish());
+                  TextView save = new TextView(this); save.setText("Kaydet"); save.setTextSize(15); save.setTypeface(Typeface.DEFAULT_BOLD); save.setTextColor(0xFF202020); save.setPadding(px(26), px(12), px(26), px(12));
+                  save.setBackground(round(0xFFF6B400, 22));
+                  save.setOnClickListener(v -> doSave());
+                  bt.addView(cancel); bt.addView(save);
+                  card.addView(bt);
+                  FrameLayout.LayoutParams cl = new FrameLayout.LayoutParams(-1, (int) (getResources().getDisplayMetrics().heightPixels * 0.78f), Gravity.BOTTOM);
+                  root.addView(card, cl);
+                  setContentView(root);
+                  loadTags();
+              }
+
+              EditText field(LinearLayout body, String hint, String val, boolean multi) {
+                  EditText e = new EditText(this); e.setHint(hint); e.setText(val); e.setTextColor(0xFF202020); e.setHintTextColor(0xFF9A9A9A); e.setTextSize(16);
+                  e.setBackground(null); e.setPadding(px(2), px(10), px(2), px(6));
+                  if (multi) { e.setMinLines(2); e.setGravity(Gravity.TOP); } else e.setSingleLine(true);
+                  body.addView(e, new LinearLayout.LayoutParams(-1, -2));
+                  return e;
+              }
+
+              void showLp(JSONObject r) {
+                  if (lpBox == null) return;
+                  lpBox.removeAllViews();
+                  if (r == null) { TextView w = new TextView(this); w.setText("🔗  " + url); w.setTextColor(0xFF606060); w.setTextSize(13); w.setPadding(px(14), px(12), px(14), px(12)); w.setMaxLines(2); lpBox.addView(w); return; }
+                  String ip = r.optString("i", "");
+                  if (!ip.isEmpty()) {
+                      Bitmap bm = BitmapFactory.decodeFile(new File(Store.root(this), ip).getAbsolutePath());
+                      if (bm != null) { ImageView iv = new ImageView(this); iv.setImageBitmap(bm); iv.setScaleType(ImageView.ScaleType.CENTER_CROP); lpBox.addView(iv, new LinearLayout.LayoutParams(px(84), px(84))); }
+                  }
+                  LinearLayout tx = new LinearLayout(this); tx.setOrientation(LinearLayout.VERTICAL); tx.setPadding(px(12), px(8), px(12), px(8));
+                  TextView t = new TextView(this); t.setText(r.optString("t", url)); t.setTextColor(0xFF202020); t.setTextSize(14.5f); t.setTypeface(Typeface.DEFAULT_BOLD); t.setMaxLines(2);
+                  TextView s = new TextView(this); s.setText(r.optString("s", "")); s.setTextColor(0xFF808080); s.setTextSize(12.5f); s.setMaxLines(1);
+                  tx.addView(t); tx.addView(s);
+                  lpBox.addView(tx, new LinearLayout.LayoutParams(0, -2, 1));
+                  if (etTitle.getText().toString().trim().isEmpty() && !r.optString("t", "").isEmpty()) etTitle.setText(r.optString("t"));
+              }
+
+              void loadTags() {
+                  new Thread(() -> {
+                      java.util.LinkedHashMap<String, Integer> m = new java.util.LinkedHashMap<>();
+                      try { for (Store.PNote n : Store.pano(this)) for (String t : n.tags) m.put(t, (m.containsKey(t) ? m.get(t) : 0) + 1); } catch (Throwable e) { }
+                      List<String> ks = new ArrayList<>(m.keySet());
+                      java.util.Collections.sort(ks, (a, b2) -> m.get(b2) - m.get(a));
+                      runOnUiThread(() -> { all.clear(); all.addAll(ks); drawChips(); });
+                  }).start();
+              }
+              final List<String> all = new ArrayList<>();
+
+              void drawChips() {
+                  chips.removeAllViews();
+                  List<String> show = new ArrayList<>(sel); for (String t : all) if (!show.contains(t)) show.add(t);
+                  if (show.isEmpty()) { TextView e = new TextView(this); e.setText("Henüz etiket yok — aşağıya yazıp ekle"); e.setTextColor(0xFF9A9A9A); e.setTextSize(13); chips.addView(e); return; }
+                  for (String t : show) {
+                      boolean on = sel.contains(t);
+                      TextView c = new TextView(this); c.setText((on ? "✓ " : "") + t); c.setTextSize(14); c.setTextColor(on ? 0xFF202020 : 0xFF505050); c.setTypeface(on ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
+                      c.setPadding(px(14), px(7), px(14), px(7));
+                      GradientDrawable g = round(on ? 0xFFFFE08A : 0xFFF0F0F0, 16); if (!on) g.setStroke(px(1), 0xFFDDDDDD); c.setBackground(g);
+                      LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-2, -2); lp.rightMargin = px(6);
+                      c.setOnClickListener(v -> { if (sel.contains(t)) sel.remove(t); else sel.add(t); drawChips(); });
+                      chips.addView(c, lp);
+                  }
+              }
+
+              void doSave() {
+                  String t = etTag.getText().toString().replace("#", "").trim();
+                  if (!t.isEmpty() && !sel.contains(t)) sel.add(t);
+                  final String title = etTitle.getText().toString().trim(), text = etText.getText().toString().trim();
+                  final List<String> tags = new ArrayList<>(sel);
                   try {
-                      boolean ok = save(this, text == null ? "" : text.trim(), subject == null ? "" : subject.trim(), imgs);
+                      boolean ok = save(this, text, title, imgs, tags, lpDone ? lpRes : null, url, !lpDone && url != null);
                       Toast.makeText(this, ok ? "Pano'ya eklendi" : "Eklenemedi: önce Notlarım'ı açıp dosya izni ver", Toast.LENGTH_SHORT).show();
                   } catch (Throwable e) {
                       Toast.makeText(this, "Eklenemedi: " + e.getMessage(), Toast.LENGTH_LONG).show();
@@ -2457,19 +2619,9 @@ jobs:
 
               static String yaml(String s) { return JSONObject.quote(s.replace("\n", " ")); }
 
-              static boolean save(Context ctx, String text, String subject, List<Uri> imgs) throws Exception {
+              static boolean save(Context ctx, String text, String title, List<Uri> imgs, List<String> tags, JSONObject lp, final String url, boolean fetchLater) throws Exception {
                   final Context app = ctx.getApplicationContext();
                   File root = Store.root(app), dir = new File(root, "Pano");
-                  Matcher um = URL.matcher(text);
-                  final String url = um.find() ? um.group().replaceAll("[.,;:!?]+$", "") : null;
-                  // başlık: paylaşılan konu (sayfa başlığı); metin yalnızca bağlantıysa konu başlık olur
-                  String title = subject;
-                  if (title.isEmpty() && url != null && !text.equals(url)) {
-                      String before = text.substring(0, text.indexOf(url)).trim();
-                      if (!before.isEmpty() && before.length() < 120 && !before.contains("\n")) { title = before.replaceAll("[\\s:–-]+$", ""); text = text.substring(text.indexOf(url)).trim(); }
-                  }
-                  title = title.replaceAll("^[\\s\"“”'‘’«»]+|[\\s\"“”'‘’«»]+$", "");
-                  if (title.equals(url)) title = "";
                   // fotoğrafları kopyala
                   List<String> embeds = new ArrayList<>();
                   List<File> files = new ArrayList<>();
@@ -2483,11 +2635,14 @@ jobs:
                       } catch (Exception e) { continue; }
                       embeds.add("![[ekler/" + id + "]]"); files.add(img);
                   }
-                  if (text.isEmpty() && embeds.isEmpty()) return false;
+                  if (text.isEmpty() && embeds.isEmpty() && title.isEmpty()) return false;
                   String ts = new SimpleDateFormat("yyyy-MM-dd'T'HH:mm", Locale.US).format(new Date());
                   StringBuilder sb = new StringBuilder("---\n");
                   if (!title.isEmpty()) sb.append("title: ").append(yaml(title)).append('\n');
-                  sb.append("created: ").append(ts).append('\n').append("---\n");
+                  sb.append("created: ").append(ts).append('\n');
+                  if (tags != null && !tags.isEmpty()) { JSONArray ta = new JSONArray(); for (String t : tags) ta.put(t); sb.append("tags: ").append(ta.toString().replace("\",\"", "\", \"")).append('\n'); }
+                  if (lp != null) sb.append("links: ").append(new JSONArray().put(lp).toString()).append('\n');
+                  sb.append("---\n");
                   sb.append(text).append('\n');
                   if (!embeds.isEmpty()) { sb.append('\n'); for (String e : embeds) sb.append(e).append('\n'); }
                   String fname = !title.isEmpty() ? Store.safe(title) : !text.isEmpty() && url == null ? Store.safe(text.split("\n")[0]) : "Paylaşılan " + new SimpleDateFormat("yyyy-MM-dd HHmm", Locale.US).format(new Date());
@@ -2495,15 +2650,15 @@ jobs:
                   if (!Store.write(note, sb.toString())) return false;
                   Store.updateAll(app);
                   // bağlantı önizlemesi (arka planda)
-                  if (url != null) new Thread(() -> {
-                      JSONObject lp = LinkPreview.fetch(app, url);
-                      if (lp == null) return;
+                  if (url != null && fetchLater) new Thread(() -> {
+                      JSONObject lp2 = LinkPreview.fetch(app, url);
+                      if (lp2 == null) return;
                       synchronized (ShareActivity.class) {
                           try {
                               String cur = Store.read(note);
                               int e = cur.indexOf("\n---", 4);
                               if (!cur.startsWith("---\n") || e < 0) return;
-                              cur = cur.substring(0, e) + "\nlinks: " + new JSONArray().put(lp).toString() + cur.substring(e);
+                              cur = cur.substring(0, e) + "\nlinks: " + new JSONArray().put(lp2).toString() + cur.substring(e);
                               Store.write(note, cur);
                               Store.updateAll(app);
                           } catch (Exception x) { }
@@ -2791,28 +2946,55 @@ jobs:
                   return out;
               }
               /** Pano notundaki n'inci kutucuğu işaretler/kaldırır; işaretlenen alta, kaldırılan yukarı gider. */
+              static String ckKey(String l) {
+                  String x = l.replaceAll("\\s*<!--o:[^>]*?-->", "").replaceFirst("^\\s*(?:[-*+]|\\d+\\.)\\s+\\[.\\]", "").trim();
+                  if (x.length() > 40) x = x.substring(0, 40);
+                  try { return java.net.URLEncoder.encode(x, "UTF-8").replace("+", "%20").replace("%21", "!").replace("%27", "'").replace("%28", "(").replace("%29", ")").replace("%7E", "~"); } catch (Exception e) { return x; }
+              }
+              static int indOf(String l) { int n = 0; for (char ch : l.toCharArray()) { if (ch == ' ') n++; else if (ch == '\t') n += 2; else break; } return n; }
+              /** Pano notundaki n'inci kutucuğu işaretler/kaldırır; işaretlenen alta iner, kaldırılınca eski yerine döner. */
               static boolean panoTick(Context c, String path, int idx) {
                   File f = new File(path);
                   String raw = read(f);
-                  int e = raw.startsWith("---") ? raw.indexOf("\n---", 4) : -1;
-                  int bs = e > 0 ? raw.indexOf('\n', e + 4) + 1 : 0;
+                  int e0 = raw.startsWith("---") ? raw.indexOf("\n---", 4) : -1;
+                  int bs = e0 > 0 ? raw.indexOf('\n', e0 + 4) + 1 : 0;
                   String head = raw.substring(0, bs);
                   List<String> L = new ArrayList<>(java.util.Arrays.asList(raw.substring(bs).split("\n", -1)));
-                  Pattern ck = Pattern.compile("^(\\s*(?:[-*+]|\\d+\\.)\\s+)\\[( |x|X)\\](.*)$");
+                  Pattern ck = Pattern.compile("^(\\s*(?:[-*+]|\\d+\\.)\\s+)\\[( |x|X)\\](.*)$"), om = Pattern.compile("\\s*<!--o:([^>]*?)-->");
                   int i = -1, k = -1;
                   for (int j = 0; j < L.size(); j++) if (ck.matcher(L.get(j)).matches() && ++i == idx) { k = j; break; }
                   if (k < 0) return false;
-                  Matcher m = ck.matcher(L.get(k)); m.matches();
+                  Matcher mo = om.matcher(L.get(k)); String marker = mo.find() ? mo.group(1) : null;
+                  Matcher m = ck.matcher(L.get(k).replaceAll("\\s*<!--o:[^>]*?-->", "")); m.matches();
                   boolean was = !m.group(2).equals(" ");
                   String ln = m.group(1) + (was ? "[ ]" : "[x]") + m.group(3);
-                  L.remove(k);
-                  int s = k, en = k - 1;
-                  while (s > 0 && ck.matcher(L.get(s - 1)).matches()) s--;
-                  while (en + 1 < L.size() && ck.matcher(L.get(en + 1)).matches()) en++;
-                  int pos;
-                  if (!was) pos = en + 1;
-                  else { pos = s; for (int j = s; j <= en; j++) { Matcher x = ck.matcher(L.get(j)); if (x.matches() && x.group(2).equals(" ")) pos = j + 1; } }
-                  L.add(pos, ln);
+                  int me = indOf(L.get(k)), s = k, e = k;
+                  while (s > 0 && ck.matcher(L.get(s - 1)).matches() && indOf(L.get(s - 1)) >= me) s--;
+                  while (e < L.size() - 1 && ck.matcher(L.get(e + 1)).matches() && indOf(L.get(e + 1)) >= me) e++;
+                  if (e > s) {
+                      int no = 0; String prv = "", nxt = "";
+                      for (int j = s; j < k; j++) if (indOf(L.get(j)) == me) { no++; Matcher x = ck.matcher(L.get(j)); if (x.matches() && x.group(2).equals(" ")) prv = ckKey(L.get(j)); }
+                      for (int j = k + 1; j <= e; j++) { Matcher x = ck.matcher(L.get(j)); if (indOf(L.get(j)) == me && x.matches() && x.group(2).equals(" ")) { nxt = ckKey(L.get(j)); break; } }
+                      if (!was) ln += " <!--o:" + no + ":" + nxt + ":" + prv + "-->";
+                      int ke = k; while (ke < e && indOf(L.get(ke + 1)) > me) ke++;
+                      List<String> grp = new ArrayList<>(L.subList(k, ke + 1)); grp.set(0, ln);
+                      for (int j = ke; j >= k; j--) L.remove(j);
+                      e -= grp.size();
+                      int pos;
+                      if (!was) pos = e + 1;
+                      else {
+                          int u = s;
+                          for (int j = s; j <= e; j++) { Matcher x = ck.matcher(L.get(j)); if (indOf(L.get(j)) == me && x.matches() && x.group(2).equals(" ")) { u = j + 1; while (u <= e && indOf(L.get(u)) > me) u++; } }
+                          pos = u;
+                          if (marker != null) {
+                              String[] p = marker.split(":", -1); boolean done = false;
+                              if (p.length > 1 && !p[1].isEmpty()) for (int j = s; j < u; j++) if (indOf(L.get(j)) == me && ckKey(L.get(j)).equals(p[1])) { pos = j; done = true; break; }
+                              if (!done && p.length > 2 && !p[2].isEmpty()) for (int j = s; j < u; j++) if (indOf(L.get(j)) == me && ckKey(L.get(j)).equals(p[2])) { pos = j + 1; while (pos < u && indOf(L.get(pos)) > me) pos++; done = true; break; }
+                              if (!done) { int want = 0; try { want = Integer.parseInt(p[0]); } catch (Exception x) { } int cnt = 0; for (int j = s; j < u; j++) if (indOf(L.get(j)) == me) { if (cnt == want) { pos = j; break; } cnt++; } }
+                          }
+                      }
+                      L.addAll(pos, grp);
+                  } else L.set(k, ln);
                   String upd = head.replaceAll("(?m)^updated:.*$", "updated: " + System.currentTimeMillis());
                   return write(f, upd + String.join("\n", L));
               }
