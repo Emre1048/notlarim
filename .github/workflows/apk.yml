@@ -159,6 +159,12 @@ jobs:
                       if (r != null) Toast.makeText(this, r, Toast.LENGTH_SHORT).show();
                       Store.updateAll(this);
                       Reminders.scheduleAsync(this);
+                  } else if ("pcol".equals(op)) {
+                      android.content.SharedPreferences sp = getSharedPreferences("n", MODE_PRIVATE);
+                      java.util.Set<String> s = new java.util.HashSet<>(sp.getStringSet("pwcol", new java.util.HashSet<>()));
+                      String k = in.getStringExtra("key");
+                      if (k != null) { if (!s.remove(k)) s.add(k); sp.edit().putStringSet("pwcol", s).apply(); }
+                      Store.updateAll(this);
                   } else if ("ptick".equals(op)) {
                       try { Store.panoTick(this, path, Integer.parseInt(in.getStringExtra("tid"))); } catch (Exception e) { }
                       Store.updateAll(this);
@@ -1238,7 +1244,7 @@ jobs:
               }
 
               /** Liste satırı: başlık (h) ya da sonuç. */
-              static class Row { boolean head, photo; String title, snip, path, tab, file, tid, line, big, col; int pri = 4; }
+              static class Row { boolean head, photo; String title, snip, path, tab, file, tid, line, big, col, ckey; int pri = 4, lvl = 0; }
 
               static CharSequence hl(String s, String q) {
                   if (s == null) return "";
@@ -1289,23 +1295,36 @@ jobs:
                                   if (fl.startsWith("t:")) { boolean ok = false; for (String t : n.tags) if (t.equalsIgnoreCase(fl.substring(2))) ok = true; if (!ok) continue; }
                                   if (fl.startsWith("n:") && !n.path.equals(fl.substring(2))) continue;
                                   if (++nn > 30) break;
-                                  StringBuilder sb = new StringBuilder(); List<Row> its = new ArrayList<>(); int ci = -1, bl = 0;
+                                  java.util.Set<String> cols = c.getSharedPreferences("n", Context.MODE_PRIVATE).getStringSet("pwcol", new java.util.HashSet<>());
+                                  java.util.regex.Pattern ck2 = java.util.regex.Pattern.compile("^([ \\t]*)(?:[-*+]|\\d+\\.)\\s+\\[( |x|X)\\]\\s*(.*)$");
+                                  StringBuilder sb = new StringBuilder(); List<List<Row>> groups = new ArrayList<>(); int ci = -1, bl = 0, cnt = 0;
                                   for (String l : n.body.split("\n")) {
-                                      java.util.regex.Matcher m = ck.matcher(l);
+                                      java.util.regex.Matcher m = ck2.matcher(l);
                                       if (m.matches()) {
                                           ci++;
-                                          if (its.size() >= 15) continue;
-                                          Row r = new Row(); r.title = m.group(2).replaceAll("\\s*<!--[^>]*?-->", "").replaceAll("\\s*(📅|⏰)\\s?\\S+", "").replaceAll("</?(u|mark)>|\\*\\*|~~", "").trim(); r.tid = String.valueOf(ci); r.path = n.path; r.pri = m.group(1).equals(" ") ? 4 : 0; r.tab = "pano";
-                                          java.util.regex.Matcher rm = rp.matcher(m.group(2));
+                                          int ind = m.group(1).replace("\t", "  ").length() / 2;
+                                          Row r = new Row(); r.title = m.group(3).replaceAll("\\s*<!--[^>]*?-->", "").replaceAll("\\s*(📅|⏰)\\s?\\S+", "").replaceAll("</?(u|mark)>|\\*\\*|~~", "").trim(); r.tid = String.valueOf(ci); r.path = n.path; r.pri = m.group(2).equals(" ") ? 4 : 0; r.tab = "pano"; r.lvl = ind;
+                                          java.util.regex.Matcher rm = rp.matcher(m.group(3));
                                           r.big = rm.find() ? "⏰ " + (rm.group(1).equals(Store.today()) ? "Bugün" : rm.group(1).substring(8) + "." + rm.group(1).substring(5, 7)) + (rm.group(2) != null ? " " + rm.group(2) : "") : "";
-                                          its.add(r);
-                                      } else if (!l.trim().isEmpty() && bl < 5) { sb.append(l.replaceAll("^\\s*[-*+]\\s+", "• ").replaceAll("^#+\\s*", "").replaceAll("\\*\\*|__|==|~~", "")).append('\n'); bl++; }
+                                          if (ind == 0 || groups.isEmpty()) { List<Row> g = new ArrayList<>(); g.add(r); groups.add(g); } else groups.get(groups.size() - 1).add(r);
+                                      } else if (!l.trim().isEmpty() && bl < 5) { sb.append(l.replaceAll("^\\s*[-*+]\\s+", "• ").replaceAll("^#+\\s*", "").replaceAll("\\*\\*|__|==|~~|</?(u|mark)>", "")).append('\n'); bl++; }
                                   }
                                   Row h = new Row(); h.big = "note"; h.title = n.title.isEmpty() ? "" : (n.pinned ? "📌 " : "") + n.title; h.snip = sb.toString().trim(); h.path = n.path; h.col = n.color; h.tab = "pano";
                                   out.add(h);
-                                  List<Row> dn = new ArrayList<>();
-                                  for (Row x : its) if (x.pri == 0) dn.add(x); else out.add(x);
-                                  if (!dn.isEmpty()) { Row ch = new Row(); ch.head = true; ch.big = "ckh"; ch.title = "✓  " + dn.size() + " işaretli öğe"; ch.path = n.path; ch.tab = "pano"; out.add(ch); out.addAll(dn); }
+                                  List<Row> dn = new ArrayList<>(); int dc = 0;
+                                  for (List<Row> g : groups) {
+                                      Row p = g.get(0);
+                                      boolean kids = g.size() > 1;
+                                      String key = n.path + "#" + p.title;
+                                      boolean col = kids && cols.contains(key);
+                                      if (kids) { p.ckey = key; int open = 0; for (int x = 1; x < g.size(); x++) if (g.get(x).pri != 0) open++; p.big = (p.big.isEmpty() ? "" : p.big + "  ") + (col ? "▸ " + (g.size() - 1) : "▾"); }
+                                      List<Row> dst = p.pri == 0 ? dn : out;
+                                      if (p.pri == 0) dc++;
+                                      if (cnt >= 40) continue;
+                                      dst.add(p); cnt++;
+                                      if (!col) for (int x = 1; x < g.size() && cnt < 40; x++) { dst.add(g.get(x)); cnt++; }
+                                  }
+                                  if (!dn.isEmpty()) { Row ch = new Row(); ch.head = true; ch.big = "ckh"; ch.title = "✓  " + dc + " işaretli öğe"; ch.path = n.path; ch.tab = "pano"; out.add(ch); out.addAll(dn); }
                               }
                           } else if (kind.equals("counters")) {
                               for (Store.Counter k : Store.counters(c)) {
@@ -1420,8 +1439,12 @@ jobs:
                           v.setTextColor(R.id.k_text, pd ? 0xFF9A9A9A : 0xFF202020);
                           float pdd = c.getResources().getDisplayMetrics().density;
                           v.setViewPadding(R.id.k_body, 0, Math.round(5 * pdd), 0, Math.round(5 * pdd));
-                          v.setViewPadding(R.id.k_chk, Math.round(22 * pdd), Math.round(8 * pdd), Math.round(12 * pdd), Math.round(8 * pdd));
+                          v.setViewPadding(R.id.k_chk, Math.round((22 + 26 * Math.min(r.lvl, 4)) * pdd), Math.round(8 * pdd), Math.round(12 * pdd), Math.round(8 * pdd));
+                          v.setTextColor(R.id.k_proj, 0xFF707070);
+                          v.setInt(R.id.k_root, "setBackgroundResource", c.getSharedPreferences("n", Context.MODE_PRIVATE).getBoolean("pw_ln_" + wid, false) ? R.drawable.w_line : 0);
                           v.setOnClickFillInIntent(R.id.k_chk, new Intent().putExtra("op", "ptick").putExtra("path", r.path).putExtra("tid", r.tid));
+                          if (r.ckey != null) { v.setViewPadding(R.id.k_proj, Math.round(14 * pdd), Math.round(6 * pdd), Math.round(14 * pdd), Math.round(6 * pdd)); v.setTextViewTextSize(R.id.k_proj, TypedValue.COMPLEX_UNIT_SP, 15 * sc); }
+                          if (r.ckey != null) v.setOnClickFillInIntent(R.id.k_proj, new Intent().putExtra("op", "pcol").putExtra("key", r.ckey));
                           v.setOnClickFillInIntent(R.id.k_body, new Intent().putExtra("path", r.path).putExtra("tab", "pano").putExtra("direct", true));
                       } else if (kind.equals("mandala")) {
                           v = new RemoteViews(c.getPackageName(), R.layout.w_task);
@@ -1958,6 +1981,11 @@ jobs:
                       final int fp = pin;
                       runOnUiThread(() -> {
                           String cur = getSharedPreferences("n", MODE_PRIVATE).getString("pw_f_" + wid, "");
+                          final boolean ln = getSharedPreferences("n", MODE_PRIVATE).getBoolean("pw_ln_" + wid, false);
+                          TextView lt = new TextView(this); lt.setText((ln ? "☑" : "☐") + "  Maddeler arasında çizgi"); lt.setTextSize(15); lt.setTextColor(0xFF202020); lt.setPadding(px(14), px(10), px(14), px(10));
+                          lt.setBackground(new GradientDrawable() {{ setCornerRadius(px(14)); setColor(0xFFF6F6F6); }});
+                          lt.setOnClickListener(v -> { getSharedPreferences("n", MODE_PRIVATE).edit().putBoolean("pw_ln_" + wid, !ln).apply(); refresh(); finish(); });
+                          LinearLayout.LayoutParams llp = new LinearLayout.LayoutParams(-1, -2); llp.bottomMargin = px(10); list.addView(lt, llp);
                           add(list, "", "🗒  Tüm notlar", ns.size() + " not", cur, "");
                           add(list, "*pin", "📌  Sabitlenenler", fp + " not", cur, "");
                           if (!tags.isEmpty()) head(list, "ETİKETLER");
@@ -1970,6 +1998,12 @@ jobs:
                           }
                       });
                   }).start();
+              }
+
+              void refresh() {
+                  AppWidgetManager m = AppWidgetManager.getInstance(this);
+                  int[] ids = m.getAppWidgetIds(new ComponentName(this, PanoWidget.class));
+                  sendBroadcast(new Intent(this, PanoWidget.class).setAction(AppWidgetManager.ACTION_APPWIDGET_UPDATE).putExtra(AppWidgetManager.EXTRA_APPWIDGET_IDS, ids));
               }
 
               void head(LinearLayout list, String s) {
@@ -3688,6 +3722,14 @@ jobs:
             <solid android:color="#332E40"/><corners android:radius="22dp"/>
           </shape>
           EOF_NOTLARIM
+          cat > "app/src/main/res/drawable/w_line.xml" <<'EOF_NOTLARIM'
+          <?xml version="1.0" encoding="utf-8"?>
+          <layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+            <item android:gravity="bottom" android:left="56dp" android:right="12dp" android:height="1dp">
+              <shape android:shape="rectangle"><solid android:color="#26000000"/></shape>
+            </item>
+          </layer-list>
+          EOF_NOTLARIM
           cat > "app/src/main/res/drawable/w_row.xml" <<'EOF_NOTLARIM'
           <shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">
             <solid android:color="#26222F"/><corners android:radius="12dp"/>
@@ -3746,7 +3788,7 @@ jobs:
           EOF_NOTLARIM
           cat > "app/src/main/res/layout/w_task.xml" <<'EOF_NOTLARIM'
           <?xml version="1.0" encoding="utf-8"?>
-          <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android" android:layout_width="match_parent" android:layout_height="wrap_content"
+          <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android" android:id="@+id/k_root" android:layout_width="match_parent" android:layout_height="wrap_content"
               android:orientation="horizontal" android:gravity="center_vertical" android:paddingEnd="14dp">
             <ImageView android:id="@+id/k_chk" android:layout_width="wrap_content" android:layout_height="wrap_content" android:paddingStart="16dp" android:paddingEnd="14dp"
                 android:paddingTop="16dp" android:paddingBottom="16dp" android:src="@drawable/chk_p4" android:contentDescription="Tamamla"/>
