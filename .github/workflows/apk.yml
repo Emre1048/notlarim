@@ -3826,7 +3826,7 @@ jobs:
                           JSONObject m = u.optJSONObject("message");
                           if (m != null && m.getJSONObject("chat").optString("type").equals("private")) { chat = m.getJSONObject("chat").getLong("id"); JSONObject f = m.optJSONObject("from"); who = f == null ? "" : f.optString("first_name"); }
                       }
-                      if (chat == 0) return new JSONObject().put("ok", false).put("wait", true).put("err", "@" + P(c).getString("bot", "botun") + " henüz mesaj almadı. /start'ı BotFather'a değil, bu bota yazdığından emin ol.").toString();
+                      if (chat == 0) return new JSONObject().put("ok", false).put("wait", true).put("err", "@" + P(c).getString("bot", "botun") + (a == null || a.length() == 0 ? " henüz hiç mesaj almadı. /start'ı BotFather'a değil, bu bota yazdığından emin ol." : " " + a.length() + " güncelleme aldı ama özel mesaj yok. Botu açıp BAŞLAT'a bas.")).toString();
                       P(c).edit().putLong("chat", chat).putLong("off_id", last + 1).apply();
                       send(c, chat, "✅ Bağlandı" + (who.isEmpty() ? "" : ", " + who) + "!\n\nBana yazdığın her mesaj Notlarım'a eklenir:\n• düz yazı → Otomatik (görev, not, günlük…)\n• @kitap Sefiller → “kitap” notuna\n• yarın 10:00 diş hekimi → Görevler\n• ?kelime → notlarında arar\n\nSaatte bu mesaja cevap yazarak başla.", 0);
                       schedule(c);
