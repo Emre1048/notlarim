@@ -114,6 +114,7 @@ jobs:
                 <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_counters_info" />
               </receiver>
               <receiver android:name=".CardNotify" android:exported="false" />
+              <receiver android:name=".TgBot" android:exported="false" />
               <receiver android:name=".PanoWidget" android:exported="false" android:label="Notlarım: Pano">
                 <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
                 <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_pano_info" />
@@ -1707,7 +1708,7 @@ jobs:
               protected void onPause() { super.onPause(); Store.updateAll(this); Reminders.scheduleAsync(this); }
 
               @Override
-              protected void onResume() { super.onResume(); Reminders.scheduleAsync(this); if (web != null) web.evaluateJavascript("window.dispatchEvent(new Event('androidresume'))", null); }
+              protected void onResume() { super.onResume(); Reminders.scheduleAsync(this); TgBot.pollAsync(this); if (web != null) web.evaluateJavascript("window.dispatchEvent(new Event('androidresume'))", null); }
 
               @Override
               public void onBackPressed() { if (web != null && web.canGoBack()) web.goBack(); else super.onBackPressed(); }
@@ -1718,6 +1719,15 @@ jobs:
                       getSharedPreferences("n", MODE_PRIVATE).edit().putInt("zoom", v).apply();
                       runOnUiThread(() -> web.getSettings().setTextZoom(v));
                   }
+                  @JavascriptInterface public String tgSetup(String token) { return TgBot.setup(MainActivity.this, token); }
+                  @JavascriptInterface public String tgBind() { return TgBot.bind(MainActivity.this); }
+                  @JavascriptInterface public String tgStatus() { return TgBot.status(MainActivity.this); }
+                  @JavascriptInterface public void tgSet(String k, String v) {
+                      android.content.SharedPreferences.Editor e = TgBot.P(MainActivity.this).edit();
+                      if (k.equals("off")) e.putBoolean("off", v.equals("1")); else if (k.equals("every")) e.putInt("every", Integer.parseInt(v)); else if (k.equals("reset")) e.clear();
+                      e.apply(); TgBot.schedule(MainActivity.this);
+                  }
+                  @JavascriptInterface public String tgPoll() { try { TgBot.poll(MainActivity.this); } catch (Throwable t) { return "{\"ok\":false}"; } return TgBot.status(MainActivity.this); }
                   @JavascriptInterface public int getZoom() { return getSharedPreferences("n", MODE_PRIVATE).getInt("zoom", 100); }
                   @JavascriptInterface public void setWidgetScale(String f) { getSharedPreferences("n", MODE_PRIVATE).edit().putString("wscale", f).apply(); Store.updateAll(MainActivity.this); }
                   @JavascriptInterface public String getWidgetScale() { return getSharedPreferences("n", MODE_PRIVATE).getString("wscale", "1"); }
@@ -2398,6 +2408,7 @@ jobs:
                   final PendingResult pr = goAsync();
                   final Context a = c.getApplicationContext();
                   final String action = intent.getAction();
+                  try { if (Intent.ACTION_BOOT_COMPLETED.equals(action) || "android.intent.action.MY_PACKAGE_REPLACED".equals(action)) TgBot.schedule(a); } catch (Throwable t) { }
                   new Thread(() -> {
                       try {
                           if (ACT.equals(action)) {
@@ -3706,6 +3717,170 @@ jobs:
                       if (k == TodayWidget.class) m.notifyAppWidgetViewDataChanged(ids, R.id.t_list); else if (k == SearchWidget.class) m.notifyAppWidgetViewDataChanged(ids, R.id.s_list); else if (k == CounterWidget.class) m.notifyAppWidgetViewDataChanged(ids, R.id.c_list); else if (k == MandalaWidget.class) m.notifyAppWidgetViewDataChanged(ids, R.id.m_list); else if (k == PanoWidget.class) m.notifyAppWidgetViewDataChanged(ids, R.id.pw_list);
                   }
               }
+          }
+          EOF_NOTLARIM
+          cat > "app/src/main/java/com/emre/notlarim/TgBot.java" <<'EOF_NOTLARIM'
+          package com.emre.notlarim;
+
+          import android.app.AlarmManager;
+          import android.app.PendingIntent;
+          import android.content.BroadcastReceiver;
+          import android.content.Context;
+          import android.content.Intent;
+          import android.content.SharedPreferences;
+
+          import org.json.JSONArray;
+          import org.json.JSONObject;
+
+          import java.io.ByteArrayOutputStream;
+          import java.io.InputStream;
+          import java.io.OutputStream;
+          import java.net.HttpURLConnection;
+          import java.net.URL;
+          import java.net.URLEncoder;
+          import java.util.List;
+
+          /**
+           * Saatten (ya da herhangi bir yerden) not: kişisel Telegram botuna yazılan mesajlar Notlarım'a eklenir.
+           * - Düz mesaj → Otomatik hızlı ekle (görev / not / günlük / Defter; "@başlık" o nota ekler)
+           * - "?kelime" ya da "/ara kelime" → tüm notlarda arar, sonuçları bot cevap olarak yazar
+           * Bot sadece bağlanmış sohbetten (senin hesabın) gelen mesajları kabul eder.
+           */
+          public class TgBot extends BroadcastReceiver {
+              static final String ACT = "com.emre.notlarim.TG";
+
+              static SharedPreferences P(Context c) { return c.getSharedPreferences("tg", Context.MODE_PRIVATE); }
+              static boolean on(Context c) { return !P(c).getString("token", "").isEmpty() && P(c).getLong("chat", 0) != 0 && !P(c).getBoolean("off", false); }
+
+              @Override public void onReceive(Context c, Intent i) {
+                  final PendingResult pr = goAsync();
+                  final Context a = c.getApplicationContext();
+                  new Thread(() -> { try { poll(a); } catch (Throwable t) { } finally { schedule(a); pr.finish(); } }).start();
+              }
+
+              /** Birkaç dakikada bir bakar (Android uykudayken aralığı kendisi uzatabilir). */
+              static void schedule(Context c) {
+                  AlarmManager am = (AlarmManager) c.getSystemService(Context.ALARM_SERVICE);
+                  PendingIntent p = PendingIntent.getBroadcast(c, 7301, new Intent(c, TgBot.class).setAction(ACT), PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+                  if (am == null) return;
+                  am.cancel(p);
+                  if (!on(c)) return;
+                  int min = Math.max(1, P(c).getInt("every", 2));
+                  am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, System.currentTimeMillis() + min * 60000L, p);
+              }
+
+              static void pollAsync(Context c) { final Context a = c.getApplicationContext(); if (!on(a)) return; new Thread(() -> { try { poll(a); } catch (Throwable t) { } schedule(a); }).start(); }
+
+              /* ---------- HTTP ---------- */
+              static String http(String url, String post) throws Exception {
+                  HttpURLConnection h = (HttpURLConnection) new URL(url).openConnection();
+                  h.setConnectTimeout(12000); h.setReadTimeout(20000);
+                  if (post != null) {
+                      h.setDoOutput(true); h.setRequestMethod("POST"); h.setRequestProperty("Content-Type", "application/json; charset=utf-8");
+                      try (OutputStream o = h.getOutputStream()) { o.write(post.getBytes("UTF-8")); }
+                  }
+                  InputStream in = h.getResponseCode() >= 400 ? h.getErrorStream() : h.getInputStream();
+                  ByteArrayOutputStream b = new ByteArrayOutputStream(); byte[] buf = new byte[8192]; int n;
+                  if (in != null) while ((n = in.read(buf)) > 0) b.write(buf, 0, n);
+                  return b.toString("UTF-8");
+              }
+              static String api(Context c, String m) { return "https://api.telegram.org/bot" + P(c).getString("token", "") + "/" + m; }
+
+              static void send(Context c, long chat, String text, long replyTo) {
+                  try {
+                      JSONObject o = new JSONObject().put("chat_id", chat).put("text", text).put("disable_web_page_preview", true);
+                      if (replyTo > 0) o.put("reply_to_message_id", replyTo).put("allow_sending_without_reply", true);
+                      http(api(c, "sendMessage"), o.toString());
+                  } catch (Exception e) { }
+              }
+
+              /* ---------- kurulum (Ayarlar'dan) ---------- */
+              /** Token'ı dener; {"ok":true,"bot":"@adı"} ya da {"ok":false,"err":"..."} */
+              static String setup(Context c, String token) {
+                  try {
+                      token = token == null ? "" : token.trim();
+                      if (!token.matches("\\d{5,}:[\\w-]{20,}")) return new JSONObject().put("ok", false).put("err", "Bu bir bot anahtarına benzemiyor").toString();
+                      JSONObject r = new JSONObject(http("https://api.telegram.org/bot" + token + "/getMe", null));
+                      if (!r.optBoolean("ok")) return new JSONObject().put("ok", false).put("err", "Telegram anahtarı kabul etmedi").toString();
+                      P(c).edit().putString("token", token).putLong("chat", 0).putLong("off_id", 0).putBoolean("off", false).apply();
+                      return new JSONObject().put("ok", true).put("bot", "@" + r.getJSONObject("result").optString("username")).toString();
+                  } catch (Exception e) { return "{\"ok\":false,\"err\":\"İnternete bağlanılamadı\"}"; }
+              }
+
+              /** Bota yazılan son mesajın sahibini bu cihaza bağlar. */
+              static String bind(Context c) {
+                  try {
+                      JSONObject r = new JSONObject(http(api(c, "getUpdates?timeout=0"), null));
+                      JSONArray a = r.optJSONArray("result");
+                      long chat = 0, last = 0; String who = "";
+                      if (a != null) for (int i = 0; i < a.length(); i++) {
+                          JSONObject u = a.getJSONObject(i); last = Math.max(last, u.optLong("update_id"));
+                          JSONObject m = u.optJSONObject("message");
+                          if (m != null && m.getJSONObject("chat").optString("type").equals("private")) { chat = m.getJSONObject("chat").getLong("id"); JSONObject f = m.optJSONObject("from"); who = f == null ? "" : f.optString("first_name"); }
+                      }
+                      if (chat == 0) return "{\"ok\":false,\"err\":\"Henüz mesaj gelmedi. Telegram'da botuna /start yaz, sonra tekrar dene.\"}";
+                      P(c).edit().putLong("chat", chat).putLong("off_id", last + 1).apply();
+                      send(c, chat, "✅ Bağlandı" + (who.isEmpty() ? "" : ", " + who) + "!\n\nBana yazdığın her mesaj Notlarım'a eklenir:\n• düz yazı → Otomatik (görev, not, günlük…)\n• @kitap Sefiller → “kitap” notuna\n• yarın 10:00 diş hekimi → Görevler\n• ?kelime → notlarında arar\n\nSaatte bu mesaja cevap yazarak başla.", 0);
+                      schedule(c);
+                      return new JSONObject().put("ok", true).put("who", who).toString();
+                  } catch (Exception e) { return "{\"ok\":false,\"err\":\"İnternete bağlanılamadı\"}"; }
+              }
+
+              static String status(Context c) {
+                  try {
+                      SharedPreferences p = P(c);
+                      return new JSONObject().put("token", !p.getString("token", "").isEmpty()).put("chat", p.getLong("chat", 0) != 0).put("off", p.getBoolean("off", false))
+                              .put("every", p.getInt("every", 2)).put("last", p.getLong("last", 0)).put("n", p.getInt("count", 0)).toString();
+                  } catch (Exception e) { return "{}"; }
+              }
+
+              /* ---------- mesajları al ---------- */
+              static synchronized void poll(Context c) throws Exception {
+                  if (!on(c)) return;
+                  SharedPreferences p = P(c);
+                  long chat = p.getLong("chat", 0), off = p.getLong("off_id", 0);
+                  JSONObject r = new JSONObject(http(api(c, "getUpdates?timeout=0&offset=" + off), null));
+                  JSONArray a = r.optJSONArray("result");
+                  if (a == null || a.length() == 0) return;
+                  Store.Idx idx = null; int n = 0;
+                  for (int i = 0; i < a.length(); i++) {
+                      JSONObject u = a.getJSONObject(i); off = Math.max(off, u.optLong("update_id") + 1);
+                      JSONObject m = u.optJSONObject("message"); if (m == null) m = u.optJSONObject("edited_message");
+                      if (m == null || m.getJSONObject("chat").getLong("id") != chat) continue;
+                      String t = m.optString("text", m.optString("caption", "")).trim();
+                      long mid = m.optLong("message_id");
+                      if (t.isEmpty()) { send(c, chat, "Şimdilik sadece yazı ekleyebiliyorum.", mid); continue; }
+                      if (t.equals("/start") || t.equals("/yardim") || t.equals("/help")) { send(c, chat, "Yaz → Notlarım'a eklerim.\n@başlık … → o nota\n?kelime → ara", mid); continue; }
+                      java.util.regex.Matcher q = java.util.regex.Pattern.compile("^(?:\\?|/ara\\s+|ara:\\s*)(.+)$", java.util.regex.Pattern.DOTALL).matcher(t);
+                      if (q.find()) { send(c, chat, search(c, q.group(1).trim()), mid); continue; }
+                      if (t.startsWith("/")) t = t.replaceFirst("^/(\\S+)\\s*", "$1: ");   // /gorev xxx → "gorev: xxx"
+                      if (idx == null) idx = Store.index(c);
+                      boolean ok;
+                      try { ok = Store.smartAdd(c, t, idx); } catch (Exception e) { ok = false; }
+                      String msg = Store.lastMsg != null ? Store.lastMsg : ok ? "Eklendi" : "Eklenemedi";
+                      send(c, chat, (ok ? "✓ " : "⚠️ ") + msg, mid);
+                      if (ok) n++;
+                  }
+                  p.edit().putLong("off_id", off).putLong("last", System.currentTimeMillis()).putInt("count", p.getInt("count", 0) + n).apply();
+                  // Telegram'a "bunları aldım" de
+                  try { http(api(c, "getUpdates?timeout=0&limit=1&offset=" + off), null); } catch (Exception e) { }
+                  if (n > 0) Store.updateAll(c);
+              }
+
+              static String search(Context c, String q) {
+                  List<Store.Hit> hs = Store.search(c, q, 8);
+                  if (hs.isEmpty()) return "🔍 “" + q + "” için sonuç yok.";
+                  StringBuilder sb = new StringBuilder("🔍 “" + q + "” · " + hs.size() + " sonuç\n");
+                  for (Store.Hit h : hs) {
+                      String s = h.snip == null ? "" : h.snip.replaceAll("\\s+", " ").trim();
+                      if (s.length() > 110) s = s.substring(0, 110) + "…";
+                      sb.append("\n• ").append(h.app == null ? "" : h.app + " › ").append(h.title == null ? "" : h.title);
+                      if (!s.isEmpty()) sb.append("\n   ").append(s);
+                  }
+                  return sb.toString();
+              }
+
+              static String enc(String s) { try { return URLEncoder.encode(s, "UTF-8"); } catch (Exception e) { return s; } }
           }
           EOF_NOTLARIM
           cat > "app/src/main/java/com/emre/notlarim/TodayWidget.java" <<'EOF_NOTLARIM'
