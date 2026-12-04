@@ -921,7 +921,7 @@ function aiSetup(){var o=document.getElementById('nlai');if(o)o.remove();o=docum
  function ago(t){if(!t)return'henüz yok';var m=Math.round((Date.now()-t)/60000);return m<1?'az önce':m<60?m+' dk önce':Math.round(m/60)+' sa önce'}
  function draw(msg){var s=st(),h='';
   if(!s.token){h='<p>Saatinden (ya da herhangi bir yerden) Telegram\'da kendi botuna yazdığın her mesaj Notlarım\'a eklenir. <b>?kelime</b> yazarsan notlarında arar.</p><ol style="margin:0 0 8px 18px;padding:0;line-height:1.5"><li>Telegram\'da <b>@BotFather</b>\'ı aç, <b>/newbot</b> yaz, bota bir ad ver.</li><li>Verdiği <b>anahtarı</b> (123456:ABC… gibi) kopyala, buraya yapıştır.</li></ol><input id="nltgk" placeholder="Bot anahtarı" spellcheck="false" autocomplete="off" style="width:100%;box-sizing:border-box;min-height:42px;border-radius:10px;border:1px solid #ccc;padding:0 10px;font:13px ui-monospace,Menlo,monospace"><div class="r" style="justify-content:flex-start;margin:8px 0"><button id="nltgs">Bağla</button></div>'}
-  else if(!s.chat){h='<p>Anahtar tamam ✓ Şimdi Telegram\'da botunu aç, <b>BAŞLAT</b>\'a bas ya da <b>/start</b> yaz. Buraya dönmene gerek yok, ben kendim fark edeceğim.</p><p id="nltgw" style="font-size:13px;opacity:.8">⏳ Telegram\'dan mesajını bekliyorum…</p><div class="r" style="justify-content:flex-start;gap:6px;margin:8px 0;flex-wrap:wrap"><button type="button" id="nltgb">Şimdi kontrol et</button><button type="button" class="s" id="nltgr">Baştan başla</button></div>'}
+  else if(!s.chat){h='<p>Anahtar tamam ✓ Şimdi Telegram\'da botunu aç, <b>BAŞLAT</b>\'a bas ya da <b>/start</b> yaz. Buraya dönmene gerek yok, ben kendim fark edeceğim.</p>'+(s.bot?'<div class="r" style="justify-content:flex-start;margin:4px 0 8px"><button type="button" id="nltgopen">✈️ @'+s.bot+' botunu Telegram\'da aç</button></div><p style="font-size:13px;opacity:.8;margin-top:0">Açılan sohbette <b>BAŞLAT</b>\'a bas. (BotFather\'a değil, bu bota yazmalısın.)</p>':'')+'<p id="nltgw" style="font-size:13px;opacity:.8">⏳ Telegram\'dan mesajını bekliyorum…</p><div class="r" style="justify-content:flex-start;gap:6px;margin:8px 0;flex-wrap:wrap"><button type="button" id="nltgb">Şimdi kontrol et</button><button type="button" class="s" id="nltgr">Baştan başla</button></div>'}
   else{h='<p>'+(s.off?'⏸ Duraklatıldı':'🟢 Bağlı')+' · '+(s.n||0)+' not alındı · son bakış: '+ago(s.last)+'</p><p style="font-size:13px;opacity:.8">Bota yaz: düz yazı → Otomatik · <b>@kitap …</b> → o nota · <b>yarın 10:00 …</b> → Görevler · <b>?kelime</b> → ara. Saatte botun son mesajına cevap yazman yeterli.</p>'+
    '<div class="seg" style="flex-wrap:wrap;margin-bottom:8px">'+[1,2,5,15].map(function(m){return'<button data-tge="'+m+'" class="'+(s.every==m?'on':'')+'">'+m+' dk</button>'}).join('')+'</div>'+
    '<div class="r" style="justify-content:flex-start;gap:6px;margin:0 0 8px;flex-wrap:wrap"><button id="nltgp">Şimdi al</button><button class="s" id="nltgo">'+(s.off?'Devam et':'Duraklat')+'</button><button class="s" id="nltgr">Bağlantıyı kaldır</button></div>'}
@@ -929,9 +929,10 @@ function aiSetup(){var o=document.getElementById('nlai');if(o)o.remove();o=docum
   var k=$('nltgs');if(k)k.onclick=function(e){if(e){e.preventDefault();e.stopPropagation()}var r={};try{r=JSON.parse(AFS.tgSetup($('nltgk').value))}catch(e){}draw(r.ok?'Bot bulundu: '+r.bot:'⚠️ '+(r.err||'Olmadı'))};
   function tryBind(manual){var w=$('nltgw');if(w)w.textContent='⏳ Bakılıyor…';setTimeout(function(){var r={};try{r=JSON.parse(AFS.tgBind())}catch(e){r={ok:false,err:String(e&&e.message||e)}}
    if(r.ok){clearInterval(window.__tgw);window.__tgw=0;draw('✅ Bağlandı! Telegram\'a bir karşılama mesajı gönderdim.');return}
-   var w2=$('nltgw');if(w2)w2.textContent=manual?'⚠️ '+(r.err||'Olmadı'):'⏳ Telegram\'dan mesajını bekliyorum… (son bakış '+new Date().toLocaleTimeString('tr',{hour:'2-digit',minute:'2-digit',second:'2-digit'})+')'},30)}
+   var w2=$('nltgw');if(w2)w2.textContent=(manual||!r.wait)?'⚠️ '+(r.err||'Olmadı'):'⏳ Telegram\'dan mesajını bekliyorum… (son bakış '+new Date().toLocaleTimeString('tr',{hour:'2-digit',minute:'2-digit',second:'2-digit'})+')'},30)}
   clearInterval(window.__tgw);window.__tgw=0;
   if(s.token&&!s.chat){var n0=0;window.__tgw=setInterval(function(){if(!document.getElementById('nltg')||++n0>60){clearInterval(window.__tgw);window.__tgw=0;return}tryBind(false)},4000)}
+  var op=$('nltgopen');if(op)op.onclick=function(e){e.preventDefault();e.stopPropagation();window.__openUrl('https://t.me/'+s.bot+'?start=notlarim')};
   var bb=$('nltgb');if(bb){bb.onclick=function(e){e.preventDefault();e.stopPropagation();tryBind(true)};bb.addEventListener('touchend',function(e){e.preventDefault();tryBind(true)})}
   var rr=$('nltgr');if(rr)rr.onclick=function(){AFS.tgSet('reset','1');draw()};
   var pp=$('nltgp');if(pp)pp.onclick=function(){AFS.tgPoll();draw('Bakıldı');try{window.dispatchEvent(new Event('androidresume'))}catch(e){}};
@@ -976,7 +977,7 @@ window.claude={use:function(n){
  if(n==='assets')return READY.then(function(){return ASSETS});
  if(n==='desktop')return READY.then(function(){return DESK});
  return Promise.resolve(null)}};
-window.NOTLARIM={local:true,v:'4 Ara 23:05',aiSetup:aiSetup,ai:function(){return window.__aiOn}};window.__NL={useRoot:function(h){return useRoot(h)},poll:function(){return poll()},store:store,flush:function(){return chain}};
+window.NOTLARIM={local:true,v:'4 Ara 23:20',aiSetup:aiSetup,ai:function(){return window.__aiOn}};window.__NL={useRoot:function(h){return useRoot(h)},poll:function(){return poll()},store:store,flush:function(){return chain}};
 
 /* ---- klasör kapısı ---- */
 var gate=document.createElement('div');gate.id='nlgate';

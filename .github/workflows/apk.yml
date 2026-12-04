@@ -3802,15 +3802,23 @@ jobs:
                       if (!token.matches("\\d{5,}:[\\w-]{20,}")) return new JSONObject().put("ok", false).put("err", "Bu bir bot anahtarına benzemiyor").toString();
                       JSONObject r = new JSONObject(http("https://api.telegram.org/bot" + token + "/getMe", null));
                       if (!r.optBoolean("ok")) return new JSONObject().put("ok", false).put("err", "Telegram anahtarı kabul etmedi").toString();
-                      P(c).edit().putString("token", token).putLong("chat", 0).putLong("off_id", 0).putBoolean("off", false).apply();
-                      return new JSONObject().put("ok", true).put("bot", "@" + r.getJSONObject("result").optString("username")).toString();
+                      String un = r.getJSONObject("result").optString("username");
+                      P(c).edit().putString("token", token).putString("bot", un).putLong("chat", 0).putLong("off_id", 0).putBoolean("off", false).apply();
+                      // eski bir webhook varsa mesajlar getUpdates'e gelmez → kaldır
+                      try { http("https://api.telegram.org/bot" + token + "/deleteWebhook", null); } catch (Exception e) { }
+                      return new JSONObject().put("ok", true).put("bot", "@" + un).toString();
                   } catch (Exception e) { return "{\"ok\":false,\"err\":\"İnternete bağlanılamadı\"}"; }
               }
 
               /** Bota yazılan son mesajın sahibini bu cihaza bağlar. */
               static String bind(Context c) {
                   try {
-                      JSONObject r = new JSONObject(http(api(c, "getUpdates?timeout=0"), null));
+                      String raw = http(api(c, "getUpdates?timeout=0"), null);
+                      JSONObject r = new JSONObject(raw);
+                      if (!r.optBoolean("ok")) {
+                          if (r.optInt("error_code") == 409) { try { http(api(c, "deleteWebhook"), null); } catch (Exception e) { } return "{\"ok\":false,\"err\":\"Botta eski bir ayar vardı, temizledim. Tekrar /start yaz.\"}"; }
+                          return new JSONObject().put("ok", false).put("err", "Telegram: " + r.optString("description", "hata")).toString();
+                      }
                       JSONArray a = r.optJSONArray("result");
                       long chat = 0, last = 0; String who = "";
                       if (a != null) for (int i = 0; i < a.length(); i++) {
@@ -3818,18 +3826,18 @@ jobs:
                           JSONObject m = u.optJSONObject("message");
                           if (m != null && m.getJSONObject("chat").optString("type").equals("private")) { chat = m.getJSONObject("chat").getLong("id"); JSONObject f = m.optJSONObject("from"); who = f == null ? "" : f.optString("first_name"); }
                       }
-                      if (chat == 0) return "{\"ok\":false,\"err\":\"Henüz mesaj gelmedi. Telegram'da botuna /start yaz, sonra tekrar dene.\"}";
+                      if (chat == 0) return new JSONObject().put("ok", false).put("wait", true).put("err", "@" + P(c).getString("bot", "botun") + " henüz mesaj almadı. /start'ı BotFather'a değil, bu bota yazdığından emin ol.").toString();
                       P(c).edit().putLong("chat", chat).putLong("off_id", last + 1).apply();
                       send(c, chat, "✅ Bağlandı" + (who.isEmpty() ? "" : ", " + who) + "!\n\nBana yazdığın her mesaj Notlarım'a eklenir:\n• düz yazı → Otomatik (görev, not, günlük…)\n• @kitap Sefiller → “kitap” notuna\n• yarın 10:00 diş hekimi → Görevler\n• ?kelime → notlarında arar\n\nSaatte bu mesaja cevap yazarak başla.", 0);
                       schedule(c);
                       return new JSONObject().put("ok", true).put("who", who).toString();
-                  } catch (Exception e) { return "{\"ok\":false,\"err\":\"İnternete bağlanılamadı\"}"; }
+                  } catch (Exception e) { return "{\"ok\":false,\"err\":\"Bağlanılamadı: " + String.valueOf(e.getMessage()).replace("\"", "'") + "\"}"; }
               }
 
               static String status(Context c) {
                   try {
                       SharedPreferences p = P(c);
-                      return new JSONObject().put("token", !p.getString("token", "").isEmpty()).put("chat", p.getLong("chat", 0) != 0).put("off", p.getBoolean("off", false))
+                      return new JSONObject().put("bot", p.getString("bot", "")).put("token", !p.getString("token", "").isEmpty()).put("chat", p.getLong("chat", 0) != 0).put("off", p.getBoolean("off", false))
                               .put("every", p.getInt("every", 2)).put("last", p.getLong("last", 0)).put("n", p.getInt("count", 0)).toString();
                   } catch (Exception e) { return "{}"; }
               }
