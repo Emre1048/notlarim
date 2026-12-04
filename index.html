@@ -933,6 +933,8 @@ function aiSetup(){var o=document.getElementById('nlai');if(o)o.remove();o=docum
    '<p style="font-size:13px;margin:10px 0 4px"><b>Ne sıklıkla baksın</b></p><div class="seg" style="flex-wrap:wrap;margin-bottom:8px">'+[[1,'1 dk'],[2,'2 dk'],[5,'5 dk'],[15,'15 dk'],[30,'30 dk'],[60,'1 saat'],[120,'2 saat']].map(function(m){return'<button data-tge="'+m[0]+'" class="'+(s.every==m[0]?'on':'')+'">'+m[1]+'</button>'}).join('')+'</div>'+
    '<p style="font-size:13px;margin:10px 0 4px"><b>Sessiz saatler</b> — bu aralıkta bakmaz, bitince gelenleri toplu alır</p><div class="seg" style="flex-wrap:wrap;margin-bottom:6px"><button data-tgq="0" class="'+(s.q_on?'':'on')+'">Kapalı</button><button data-tgq="1" class="'+(s.q_on?'on':'')+'">Açık</button></div>'+
    (s.q_on?'<div class="r" style="justify-content:flex-start;gap:8px;margin:0 0 8px;align-items:center;flex-wrap:wrap"><select id="nltgqf" style="min-height:38px;border-radius:10px;padding:0 8px;width:auto!important;flex:none">'+hrs(s.q_from)+'</select><span>→</span><select id="nltgqt" style="min-height:38px;border-radius:10px;padding:0 8px;width:auto!important;flex:none">'+hrs(s.q_to)+'</select></div>':'')+
+   '<p style="font-size:13px;margin:10px 0 4px"><b>Hatırlatma mesajı</b> — bot bu aralıkla bir mesaj atar; bildirimde (ve saatinde) cevaplayabileceğin bir mesaj hep durur</p><div class="seg" style="flex-wrap:wrap;margin-bottom:6px">'+[[0,'Kapalı'],[30,'30 dk'],[60,'1 saat'],[120,'2 saat'],[180,'3 saat'],[240,'4 saat']].map(function(m){return'<button data-tgping="'+m[0]+'" class="'+((s.ping||0)==m[0]?'on':'')+'">'+m[1]+'</button>'}).join('')+'</div>'+
+   (s.ping?'<label style="display:flex;gap:8px;align-items:center;font-size:13px;margin:0 0 6px"><input type="checkbox" id="nltgpd" style="width:18px;height:18px;margin:0"'+(s.ping_del!==false?' checked':'')+'> Yenisi gelince öncekini sil (sohbet dolmasın)</label><p style="font-size:12px;opacity:.7;margin:0 0 6px">Sessiz saatlerde gönderilmez. Bot sana zaten cevap yazdıysa süre oradan sayılır.'+(s.ping_next?' Sıradaki: '+new Date(s.ping_next).toLocaleString('tr',{weekday:'short',hour:'2-digit',minute:'2-digit'}):'')+'</p><div class="r" style="justify-content:flex-start;margin:0 0 8px"><button type="button" class="s" id="nltgpn">Şimdi bir tane gönder</button></div>':'')+
    (s.next?'<p style="font-size:12px;opacity:.7;margin:0 0 8px">Sıradaki bakış: '+new Date(s.next).toLocaleString('tr',{weekday:'short',hour:'2-digit',minute:'2-digit'})+'</p>':'')+
    '<div class="r" style="justify-content:flex-start;gap:6px;margin:0 0 8px;flex-wrap:wrap"><button id="nltgp">Şimdi al</button><button class="s" id="nltgo">'+(s.off?'Devam et':'Duraklat')+'</button><button class="s" id="nltgr">Bağlantıyı kaldır</button></div>'}
   box.innerHTML=h+(msg?'<p style="color:#2f7d5b">'+msg+'</p>':'');
@@ -948,6 +950,9 @@ function aiSetup(){var o=document.getElementById('nlai');if(o)o.remove();o=docum
   var pp=$('nltgp');if(pp)pp.onclick=function(){AFS.tgPoll();draw('Bakıldı');try{window.dispatchEvent(new Event('androidresume'))}catch(e){}};
   var oo=$('nltgo');if(oo)oo.onclick=function(){AFS.tgSet('off',s.off?'0':'1');draw()};
   [].forEach.call(box.querySelectorAll('[data-tge]'),function(b){b.onclick=function(){AFS.tgSet('every',b.dataset.tge);draw()}});
+  [].forEach.call(box.querySelectorAll('[data-tgping]'),function(b){b.onclick=function(){AFS.tgSet('ping',b.dataset.tgping);if(+b.dataset.tgping>0&&!s.ping)AFS.tgSet('ping_now','1');draw(+b.dataset.tgping>0?'Açıldı, ilk mesajı şimdi gönderiyorum.':'')}});
+  var pdl=$('nltgpd');if(pdl)pdl.onchange=function(){AFS.tgSet('ping_del',pdl.checked?'1':'0')};
+  var pn=$('nltgpn');if(pn)pn.onclick=function(){AFS.tgSet('ping_now','1');draw('Gönderildi — Telegram\'a bak.')};
   [].forEach.call(box.querySelectorAll('[data-tgq]'),function(b){b.onclick=function(){AFS.tgSet('q_on',b.dataset.tgq);draw()}});
   var qf=$('nltgqf'),qt=$('nltgqt');if(qf)qf.onchange=function(){AFS.tgSet('q_from',qf.value);draw()};if(qt)qt.onchange=function(){AFS.tgSet('q_to',qt.value);draw()}}
  function hrs(v){var o='';for(var i=0;i<24;i++)o+='<option value="'+i+'"'+(i==v?' selected':'')+'>'+(i<10?'0':'')+i+':00</option>';return o}
@@ -1000,7 +1005,7 @@ window.claude={use:function(n){
  if(n==='assets')return READY.then(function(){return ASSETS});
  if(n==='desktop')return READY.then(function(){return DESK});
  return Promise.resolve(null)}};
-window.NOTLARIM={local:true,v:'5 Ara 02:30',aiSetup:aiSetup,ai:function(){return window.__aiOn}};window.__NL={useRoot:function(h){return useRoot(h)},poll:function(){return poll()},store:store,flush:function(){return chain}};
+window.NOTLARIM={local:true,v:'5 Ara 02:10',aiSetup:aiSetup,ai:function(){return window.__aiOn}};window.__NL={useRoot:function(h){return useRoot(h)},poll:function(){return poll()},store:store,flush:function(){return chain}};
 
 /* ---- klasör kapısı ---- */
 var gate=document.createElement('div');gate.id='nlgate';

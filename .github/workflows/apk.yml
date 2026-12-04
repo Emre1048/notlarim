@@ -1724,7 +1724,7 @@ jobs:
                   @JavascriptInterface public String tgStatus() { return TgBot.status(MainActivity.this); }
                   @JavascriptInterface public void tgSet(String k, String v) {
                       android.content.SharedPreferences.Editor e = TgBot.P(MainActivity.this).edit();
-                      if (k.equals("off")) e.putBoolean("off", v.equals("1")); else if (k.equals("every")) e.putInt("every", Integer.parseInt(v)); else if (k.equals("q_on")) e.putBoolean("q_on", v.equals("1")); else if (k.equals("q_from") || k.equals("q_to")) e.putInt(k, Integer.parseInt(v)); else if (k.equals("reset")) e.clear();
+                      if (k.equals("ping")) e.putInt("ping", Integer.parseInt(v)); else if (k.equals("ping_del")) e.putBoolean("ping_del", v.equals("1")); else if (k.equals("ping_now")) { e.apply(); new Thread(() -> { try { TgBot.pingIfDue(MainActivity.this, true); } catch (Throwable t) { } TgBot.schedule(MainActivity.this); }).start(); return; } else if (k.equals("off")) e.putBoolean("off", v.equals("1")); else if (k.equals("every")) e.putInt("every", Integer.parseInt(v)); else if (k.equals("q_on")) e.putBoolean("q_on", v.equals("1")); else if (k.equals("q_from") || k.equals("q_to")) e.putInt(k, Integer.parseInt(v)); else if (k.equals("reset")) e.clear();
                       e.apply(); TgBot.schedule(MainActivity.this);
                   }
                   @JavascriptInterface public String tgPoll() { try { TgBot.poll(MainActivity.this); } catch (Throwable t) { return "{\"ok\":false}"; } return TgBot.status(MainActivity.this); }
@@ -3755,7 +3755,7 @@ jobs:
               @Override public void onReceive(Context c, Intent i) {
                   final PendingResult pr = goAsync();
                   final Context a = c.getApplicationContext();
-                  new Thread(() -> { try { poll(a); } catch (Throwable t) { } finally { schedule(a); pr.finish(); } }).start();
+                  new Thread(() -> { try { poll(a); } catch (Throwable t) { } try { pingIfDue(a); } catch (Throwable t) { } finally { schedule(a); pr.finish(); } }).start();
               }
 
               /** Birkaç dakikada bir bakar (Android uykudayken aralığı kendisi uzatabilir). */
@@ -3767,6 +3767,7 @@ jobs:
                   if (!on(c)) return;
                   int min = Math.max(1, P(c).getInt("every", 2));
                   long next = System.currentTimeMillis() + min * 60000L;
+                  long pd = pingDue(c); if (pd > 0) next = Math.min(next, Math.max(pd, System.currentTimeMillis() + 30000L));
                   // sessiz saatler: bu aralıkta Telegram'a bakılmaz, bitince ilk bakış yapılır
                   SharedPreferences s = P(c);
                   if (s.getBoolean("q_on", false)) {
@@ -3802,12 +3803,54 @@ jobs:
               }
               static String api(Context c, String m) { return "https://api.telegram.org/bot" + P(c).getString("token", "") + "/" + m; }
 
-              static void send(Context c, long chat, String text, long replyTo) {
+              static void send(Context c, long chat, String text, long replyTo) { sendId(c, chat, text, replyTo); }
+              static long sendId(Context c, long chat, String text, long replyTo) {
                   try {
                       JSONObject o = new JSONObject().put("chat_id", chat).put("text", text).put("disable_web_page_preview", true);
                       if (replyTo > 0) o.put("reply_to_message_id", replyTo).put("allow_sending_without_reply", true);
-                      http(api(c, "sendMessage"), o.toString());
-                  } catch (Exception e) { }
+                      JSONObject r = new JSONObject(http(api(c, "sendMessage"), o.toString()));
+                      long id = r.optBoolean("ok") ? r.getJSONObject("result").optLong("message_id") : 0;
+                      if (id > 0) P(c).edit().putLong("sent_last", System.currentTimeMillis()).apply();
+                      return id;
+                  } catch (Exception e) { return 0; }
+              }
+
+              /* ---------- belli aralıkla hatırlatma mesajı: bildirimde hep cevaplanabilir bir mesaj dursun ---------- */
+              static long pingDue(Context c) {
+                  SharedPreferences p = P(c); int every = p.getInt("ping", 0);
+                  if (every <= 0 || !on(c)) return 0;
+                  long base = p.getBoolean("ping_reset", true) ? Math.max(p.getLong("ping_last", 0), p.getLong("sent_last", 0)) : p.getLong("ping_last", 0);
+                  return base == 0 ? System.currentTimeMillis() : base + every * 60000L;
+              }
+              static synchronized void pingIfDue(Context c) { pingIfDue(c, false); }
+              static synchronized void pingIfDue(Context c, boolean force) {
+                  if (!on(c)) return;
+                  SharedPreferences p = P(c);
+                  if (!force) {
+                      long due = pingDue(c); if (due == 0 || System.currentTimeMillis() < due - 20000L) return;
+                      if (p.getBoolean("q_on", false)) {
+                          int h = java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY);
+                          if (inQuiet(h, p.getInt("q_from", 23), p.getInt("q_to", 7))) return;
+                      }
+                  }
+                  long chat = p.getLong("chat", 0), old = p.getLong("ping_mid", 0);
+                  String t = new java.text.SimpleDateFormat("HH:mm", new java.util.Locale("tr")).format(new java.util.Date());
+                  StringBuilder sb = new StringBuilder("✍️ Not almak için bu mesaja cevap yaz (" + t + ")");
+                  try {
+                      List<Store.Task> ts = Store.tasks(c, "");
+                      if (ts != null && !ts.isEmpty()) {
+                          sb.append("\n\nBugün ").append(ts.size()).append(" görev:");
+                          for (int i = 0; i < ts.size() && i < 4; i++) { Store.Task k = ts.get(i); sb.append("\n• ").append(k.time != null && !k.time.isEmpty() ? k.time + " " : "").append(k.title); }
+                          if (ts.size() > 4) sb.append("\n…");
+                      }
+                  } catch (Throwable e) { }
+                  long id = sendId(c, chat, sb.toString(), 0);
+                  if (id == 0) return;
+                  p.edit().putLong("ping_last", System.currentTimeMillis()).putLong("ping_mid", id).apply();
+                  // bir önceki hatırlatmayı sil: sohbet dolmasın, bildirimde tek mesaj kalsın
+                  if (old > 0 && p.getBoolean("ping_del", true)) {
+                      try { http(api(c, "deleteMessage"), new JSONObject().put("chat_id", chat).put("message_id", old).toString()); } catch (Exception e) { }
+                  }
               }
 
               /* ---------- kurulum (Ayarlar'dan) ---------- */
@@ -3854,7 +3897,7 @@ jobs:
                   try {
                       SharedPreferences p = P(c);
                       return new JSONObject().put("bot", p.getString("bot", "")).put("token", !p.getString("token", "").isEmpty()).put("chat", p.getLong("chat", 0) != 0).put("off", p.getBoolean("off", false))
-                              .put("every", p.getInt("every", 2)).put("q_on", p.getBoolean("q_on", false)).put("q_from", p.getInt("q_from", 23)).put("q_to", p.getInt("q_to", 7)).put("next", p.getLong("next", 0)).put("last", p.getLong("last", 0)).put("n", p.getInt("count", 0)).toString();
+                              .put("every", p.getInt("every", 2)).put("q_on", p.getBoolean("q_on", false)).put("q_from", p.getInt("q_from", 23)).put("q_to", p.getInt("q_to", 7)).put("next", p.getLong("next", 0)).put("last", p.getLong("last", 0)).put("n", p.getInt("count", 0)).put("ping", p.getInt("ping", 0)).put("ping_del", p.getBoolean("ping_del", true)).put("ping_last", p.getLong("ping_last", 0)).put("ping_next", pingDue(c)).toString();
                   } catch (Exception e) { return "{}"; }
               }
 
