@@ -3938,9 +3938,9 @@ jobs:
                   if (rest == null && toPing && nw.matches("^[\\d\\s,;.+/&-]+(?:\\s*ve\\s*[\\d\\s,;.+/&-]+)*$") && nw.matches(".*\\d.*")) rest = t;
                   if (rest == null) return null;
                   List<Store.MBlock> bs = Store.mandala(c);
-                  List<Store.MItem> flat = new ArrayList<>(); for (Store.MBlock b : bs) flat.addAll(b.items);
+                  List<Store.MItem> flat = new java.util.ArrayList<>(); for (Store.MBlock b : bs) flat.addAll(b.items);
                   if (flat.isEmpty()) return "Mandala'da henüz alışkanlık yok.";
-                  java.util.LinkedHashSet<Store.MItem> pick = new java.util.LinkedHashSet<>(); List<String> miss = new ArrayList<>();
+                  java.util.LinkedHashSet<Store.MItem> pick = new java.util.LinkedHashSet<>(); List<String> miss = new java.util.ArrayList<>();
                   String[] parts = rest.split("\\s*(?:,|;|\\+|&|/|\\bve\\b|\\n)\\s*");
                   for (String part : parts) {
                       part = part.trim().replaceAll("[.!]+$", ""); if (part.isEmpty()) continue;
@@ -3953,7 +3953,7 @@ jobs:
                       if (best != null) pick.add(best); else miss.add(part);
                   }
                   if (pick.isEmpty()) { String hl = habitList(c); return "🤔 Hangi alışkanlık olduğunu anlayamadım" + (miss.isEmpty() ? "" : " (" + String.join(", ", miss) + ")") + ". Numarasıyla yaz, ör. yaptım 2 5" + (hl.isEmpty() ? "" : "\n\n" + hl); }
-                  List<String> done = new ArrayList<>(), already = new ArrayList<>();
+                  List<String> done = new java.util.ArrayList<>(), already = new java.util.ArrayList<>();
                   for (Store.MItem it : pick) { if (it.n > 0) { already.add(it.t); continue; } String r = Store.mtick(c, it.id); if (r != null && r.startsWith("✓")) done.add(it.t); else miss.add(it.t + " (kaydedilemedi)"); }
                   StringBuilder sb = new StringBuilder();
                   if (!done.isEmpty()) sb.append("✓ Mandala: ").append(String.join(", ", done));
