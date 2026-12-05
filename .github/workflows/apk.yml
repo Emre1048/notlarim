@@ -3264,7 +3264,7 @@ jobs:
                   MBlock b = mfind(bs, bid);
                   if (b == null || b.items.isEmpty()) return null;
                   java.util.Map<String, Integer> d = mlog(c, td);
-                  SharedPreferences sp = c.getSharedPreferences("n", Context.MODE_PRIVATE);
+                  android.content.SharedPreferences sp = c.getSharedPreferences("n", Context.MODE_PRIVATE);
                   String key = "mauto_" + td + "_" + bid;
                   if (!mdone(b)) {
                       StringBuilder ids = new StringBuilder();
