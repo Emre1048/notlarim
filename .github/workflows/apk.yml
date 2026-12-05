@@ -1367,17 +1367,11 @@ jobs:
                                   Row r = new Row(); r.title = (k.pin ? "📌 " : "") + k.title; r.big = k.big; r.snip = k.sub; r.tab = "gorevler"; out.add(r);
                               }
                           } else if (kind.equals("mandala")) {
-                              List<Row> done = new ArrayList<>();
                               for (Store.MBlock bl : Store.mandala(c)) {
                                   if (bl.items.isEmpty()) continue;
                                   int dn = 0; for (Store.MItem it : bl.items) if (it.n > 0) dn++;
-                                  if (dn < bl.items.size()) { Row h = new Row(); h.head = true; h.title = bl.name + "   " + dn + "/" + bl.items.size(); h.tab = "mandala"; out.add(h); }
-                                  for (Store.MItem it : bl.items) {
-                                      Row r = new Row(); r.title = it.t; r.tid = it.id; r.pri = it.n > 0 ? 0 : 4; r.big = it.n > 1 ? "×" + it.n : bl.name; r.tab = "mandala";
-                                      if (it.n > 0) done.add(r); else { r.big = ""; out.add(r); }
-                                  }
+                                  Row r = new Row(); r.title = bl.name; r.tid = "b:" + bl.id; r.pri = dn == bl.items.size() ? 0 : 4; r.big = dn + "/" + bl.items.size(); r.tab = "mandala"; out.add(r);
                               }
-                              if (!done.isEmpty()) { Row h = new Row(); h.head = true; h.title = "✓ Bugün yapıldı   " + done.size(); h.tab = "mandala"; out.add(h); out.addAll(done); }
                           } else if (kind.equals("today")) {
                               String src = TodayWidget.src(c, wid), td = Store.today(), gm = TodayWidget.grp(c, wid), so = TodayWidget.sort(c, wid);
                               dark = TodayWidget.dark(c, wid); compact = TodayWidget.compact(c, wid); sc = sc * TodayWidget.size(c, wid);
@@ -1847,7 +1841,7 @@ jobs:
               @Override
               public void onUpdate(Context c, AppWidgetManager m, int[] ids) {
                   int done = 0, all = 0;
-                  try { for (Store.MBlock b : Store.mandala(c)) for (Store.MItem it : b.items) { all++; if (it.n > 0) done++; } } catch (Throwable e) {}
+                  try { for (Store.MBlock b : Store.mandala(c)) { if (b.items.isEmpty()) continue; all++; if (Store.mdone(b)) done++; } } catch (Throwable e) {}
                   for (int id : ids) {
                       RemoteViews v = new RemoteViews(c.getPackageName(), R.layout.widget_mandala);
                       v.setTextViewText(R.id.m_count, all == 0 ? "" : "Bugün " + done + "/" + all);
@@ -3250,19 +3244,52 @@ jobs:
               /** Widget'tan Mandala maddesini bugün için işaretler / geri alır. */
               static String mtick(Context c, String id) {
                   if (id == null) return null;
+                  if (id.startsWith("b:")) return mblock(c, id.substring(2));
                   String td = today();
                   List<MBlock> bs = mandala(c);
                   java.util.Map<String, Integer> d = mlog(c, td);
                   int v = d.containsKey(id) ? d.get(id) : 0;
                   d.put(id, v > 0 ? 0 : 1);
+                  String name = null;
+                  for (MBlock b : bs) for (MItem it : b.items) if (it.id.equals(id)) name = it.t;
+                  if (!mwrite(c, td, bs, d)) return "Kaydedilemedi";
+                  return v > 0 ? "Geri alındı" : "✓ " + (name == null ? "Yapıldı" : name);
+              }
+              static MBlock mfind(List<MBlock> bs, String bid) { for (MBlock b : bs) if (b.id.equals(bid)) return b; return null; }
+              static boolean mdone(MBlock b) { if (b.items.isEmpty()) return false; for (MItem it : b.items) if (it.n <= 0) return false; return true; }
+              /** Bloğun ortasındaki kare: hepsini bugün için tamamlar; hepsi tamamsa (kendi işaretlediklerini) geri alır. */
+              static String mblock(Context c, String bid) {
+                  String td = today();
+                  List<MBlock> bs = mandala(c);
+                  MBlock b = mfind(bs, bid);
+                  if (b == null || b.items.isEmpty()) return null;
+                  java.util.Map<String, Integer> d = mlog(c, td);
+                  SharedPreferences sp = c.getSharedPreferences("n", Context.MODE_PRIVATE);
+                  String key = "mauto_" + td + "_" + bid;
+                  if (!mdone(b)) {
+                      StringBuilder ids = new StringBuilder();
+                      for (MItem it : b.items) { Integer x = d.get(it.id); if (x == null || x <= 0) { d.put(it.id, 1); ids.append(ids.length() > 0 ? "," : "").append(it.id); } }
+                      String prev = sp.getString(key, "");
+                      sp.edit().putString(key, prev.isEmpty() ? ids.toString() : prev + "," + ids).apply();
+                      if (!mwrite(c, td, bs, d)) return "Kaydedilemedi";
+                      return "✓ " + b.name + " — hepsi tamam";
+                  } else {
+                      String a = sp.getString(key, "");
+                      java.util.Set<String> ids = new java.util.HashSet<>();
+                      if (a.isEmpty()) for (MItem it : b.items) ids.add(it.id); else ids.addAll(java.util.Arrays.asList(a.split(",")));
+                      for (String x : ids) { Integer v = d.get(x); if (v != null && v <= 1) d.put(x, 0); }
+                      sp.edit().remove(key).apply();
+                      if (!mwrite(c, td, bs, d)) return "Kaydedilemedi";
+                      return "Geri alındı: " + b.name;
+                  }
+              }
+              static boolean mwrite(Context c, String td, List<MBlock> bs, java.util.Map<String, Integer> d) {
                   StringBuilder sb = new StringBuilder("---\nid: m_c-" + td + "\ndate: " + td + "\nupdated: " + System.currentTimeMillis() + "\n---\n");
                   java.util.Set<String> seen = new java.util.HashSet<>();
-                  String name = null;
                   for (MBlock b : bs) {
                       sb.append("## ").append(b.name).append("\n");
                       for (MItem it : b.items) {
                           seen.add(it.id); int n = d.containsKey(it.id) ? d.get(it.id) : 0;
-                          if (it.id.equals(id)) name = it.t;
                           sb.append("- [").append(n > 0 ? "x" : " ").append("] ").append(it.t.replace("\n", " ")).append(n > 1 ? " (×" + n + ")" : "").append(" ^").append(it.id).append("\n");
                       }
                       sb.append("\n");
@@ -3275,8 +3302,7 @@ jobs:
                   }
                   File f = new File(new File(root(c), "Mandala/Kayıtlar"), td + ".md");
                   f.getParentFile().mkdirs();
-                  if (!write(f, sb.toString())) return "Kaydedilemedi";
-                  return v > 0 ? "Geri alındı" : "✓ " + (name == null ? "Yapıldı" : name);
+                  return write(f, sb.toString());
               }
 
               /* ---------- sayaçlar ---------- */
@@ -3919,7 +3945,7 @@ jobs:
                   try {
                       List<Store.MBlock> bs = Store.mandala(c);
                       int no = 0, all = 0; StringBuilder r = new StringBuilder();
-                      for (Store.MBlock b : bs) for (Store.MItem it : b.items) { no++; all++; if (it.n == 0) r.append("\n").append(no).append(". ").append(it.t.replace("\n", " ")); }
+                      for (Store.MBlock b : bs) { if (b.items.isEmpty()) continue; no++; all++; if (!Store.mdone(b)) { int dn = 0; for (Store.MItem it : b.items) if (it.n > 0) dn++; r.append("\n").append(no).append(". ").append(b.name.replace("\n", " ")).append(dn > 0 ? "  (" + dn + "/" + b.items.size() + ")" : ""); } }
                       if (all == 0) return "";
                       if (r.length() == 0) return "🎯 Bugünün tüm alışkanlıkları tamam 🎉";
                       return "🎯 Kalan alışkanlıklar — yaptıklarını numarasıyla yaz (ör. 1 3):" + r;
@@ -3938,23 +3964,23 @@ jobs:
                   if (rest == null && toPing && nw.matches("^[\\d\\s,;.+/&-]+(?:\\s*ve\\s*[\\d\\s,;.+/&-]+)*$") && nw.matches(".*\\d.*")) rest = t;
                   if (rest == null) return null;
                   List<Store.MBlock> bs = Store.mandala(c);
-                  List<Store.MItem> flat = new java.util.ArrayList<>(); for (Store.MBlock b : bs) flat.addAll(b.items);
+                  List<Store.MBlock> flat = new java.util.ArrayList<>(); for (Store.MBlock b : bs) if (!b.items.isEmpty()) flat.add(b);
                   if (flat.isEmpty()) return "Mandala'da henüz alışkanlık yok.";
-                  java.util.LinkedHashSet<Store.MItem> pick = new java.util.LinkedHashSet<>(); List<String> miss = new java.util.ArrayList<>();
+                  java.util.LinkedHashSet<Store.MBlock> pick = new java.util.LinkedHashSet<>(); List<String> miss = new java.util.ArrayList<>();
                   String[] parts = rest.split("\\s*(?:,|;|\\+|&|/|\\bve\\b|\\n)\\s*");
                   for (String part : parts) {
                       part = part.trim().replaceAll("[.!]+$", ""); if (part.isEmpty()) continue;
                       String pw = part; for (int i = 0; i < NUMW.length; i++) pw = pw.replaceAll("(?<![\\p{L}])" + NUMW[i] + "(?![\\p{L}])", String.valueOf(i));
                       if (pw.matches("[\\d\\s.-]+")) part = pw;
                       if (part.matches("[\\d\\s.-]+")) { for (String d : part.split("[\\s.-]+")) { if (d.isEmpty()) continue; int x = Integer.parseInt(d); if (x >= 1 && x <= flat.size()) pick.add(flat.get(x - 1)); else miss.add(d); } continue; }
-                      Store.MItem best = null;
-                      for (Store.MItem it : flat) { String nm = it.t.toLowerCase(TR); if (nm.equals(part)) { best = it; break; } if (best == null && part.length() >= 3 && (nm.contains(part) || part.contains(nm))) best = it; }
-                      if (best == null) for (Store.MItem it : flat) { for (String w : part.split("\\s+")) if (w.length() >= 4 && it.t.toLowerCase(TR).contains(w.substring(0, Math.min(w.length(), 5)))) { best = it; break; } if (best != null) break; }
+                      Store.MBlock best = null;
+                      for (Store.MBlock it : flat) { String nm = it.name.toLowerCase(TR); if (nm.equals(part)) { best = it; break; } if (best == null && part.length() >= 3 && (nm.contains(part) || part.contains(nm))) best = it; }
+                      if (best == null) for (Store.MBlock it : flat) { for (String w : part.split("\\s+")) if (w.length() >= 4 && it.name.toLowerCase(TR).contains(w.substring(0, Math.min(w.length(), 5)))) { best = it; break; } if (best != null) break; }
                       if (best != null) pick.add(best); else miss.add(part);
                   }
                   if (pick.isEmpty()) { String hl = habitList(c); return "🤔 Hangi alışkanlık olduğunu anlayamadım" + (miss.isEmpty() ? "" : " (" + String.join(", ", miss) + ")") + ". Numarasıyla yaz, ör. yaptım 2 5" + (hl.isEmpty() ? "" : "\n\n" + hl); }
                   List<String> done = new java.util.ArrayList<>(), already = new java.util.ArrayList<>();
-                  for (Store.MItem it : pick) { if (it.n > 0) { already.add(it.t); continue; } String r = Store.mtick(c, it.id); if (r != null && r.startsWith("✓")) done.add(it.t); else miss.add(it.t + " (kaydedilemedi)"); }
+                  for (Store.MBlock it : pick) { if (Store.mdone(it)) { already.add(it.name); continue; } String r = Store.mblock(c, it.id); if (r != null && r.startsWith("✓")) done.add(it.name); else miss.add(it.name + " (kaydedilemedi)"); }
                   StringBuilder sb = new StringBuilder();
                   if (!done.isEmpty()) sb.append("✓ Mandala: ").append(String.join(", ", done));
                   if (!already.isEmpty()) sb.append(sb.length() > 0 ? "\n" : "").append("Zaten yapılmıştı: ").append(String.join(", ", already));
