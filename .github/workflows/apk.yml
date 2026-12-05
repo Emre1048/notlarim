@@ -3155,11 +3155,18 @@ jobs:
               /* ---------- hızlı ekleme ---------- */
               static String lastMsg;
 
+              /** Pano ve Pano/Arşiv notları: arşivdeki notlara da eklenebilsin. */
+              static File[] panoFiles(Context c) {
+                  java.util.List<File> o = new ArrayList<>();
+                  for (String d : new String[]{"Pano", "Pano/Arşiv"}) { File[] fs = new File(root(c), d).listFiles(); if (fs != null) o.addAll(java.util.Arrays.asList(fs)); }
+                  return o.toArray(new File[0]);
+              }
+
               /** Aynı adlı Pano notunu bulur (başlık ya da başlıksızsa dosya adı, büyük/küçük harf fark etmez). */
               static File findPano(Context c, String name) {
                   if (name == null || name.trim().isEmpty()) return null;
                   String want = name.trim().toLowerCase(TR), wantF = safe(name).toLowerCase(TR);
-                  File[] fs = new File(root(c), "Pano").listFiles();
+                  File[] fs = panoFiles(c);
                   if (fs != null) for (File f : fs) {
                       if (!f.isFile() || !f.getName().endsWith(".md")) continue;
                       String ft = fmTitle(read(f));
@@ -3171,7 +3178,7 @@ jobs:
 
               /** "kitap Yüzüklerin…" gibi bir metnin başındaki en uzun var olan Pano başlığını bulur: {başlık, kalan} */
               static String[] bestTitle(Context c, String s) {
-                  File[] fs = new File(root(c), "Pano").listFiles();
+                  File[] fs = panoFiles(c);
                   String ls = s.trim().toLowerCase(TR), bestT = null;
                   if (fs != null) for (File f : fs) {
                       if (!f.isFile() || !f.getName().endsWith(".md")) continue;
@@ -3227,7 +3234,7 @@ jobs:
               /** "@kitap Yüzüklerin Efendisi" → "kitap" başlıklı Pano notuna ekler; yoksa o başlıkla yeni not açar. */
               static boolean addToTitled(Context c, String s) {
                   File dir = new File(root(c), "Pano");
-                  File[] fs = dir.listFiles();
+                  File[] fs = panoFiles(c);
                   String ls = s.toLowerCase(TR);
                   File best = null; String bestT = null;
                   if (fs != null) for (File f : fs) {
@@ -3713,7 +3720,7 @@ jobs:
 
               static Idx index(Context c) {
                   Idx x = new Idx();
-                  File[] fs = new File(root(c), "Pano").listFiles();
+                  File[] fs = panoFiles(c);
                   if (fs != null) for (File f : fs) if (f.isFile() && f.getName().endsWith(".md")) { String t = fmTitle(read(f)); if (t != null && !t.trim().isEmpty()) x.pano.add(t.trim()); }
                   fs = new File(root(c), "Defter").listFiles();
                   if (fs != null) for (File f : fs) if (f.isFile() && f.getName().endsWith(".md")) { String t = fmTitle(read(f)); x.defter.add(new String[]{t != null && !t.trim().isEmpty() ? t.trim() : f.getName().replaceAll("\\.md$", ""), f.getAbsolutePath()}); }
