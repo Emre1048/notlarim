@@ -1354,7 +1354,7 @@ jobs:
                   @Override public void onDestroy() {}
                   @Override public int getCount() { return rows.size(); }
                   @Override public RemoteViews getLoadingView() { return null; }
-                  @Override public int getViewTypeCount() { return 6; }
+                  @Override public int getViewTypeCount() { return 7; }
                   @Override public long getItemId(int p) {
                       if (p >= rows.size()) return p;
                       Row r = rows.get(p);
@@ -1396,17 +1396,16 @@ jobs:
                                   if (!fl.startsWith("n:")) {
                                       // tüm notlar / etiket: her not tek kart (başlık + kısa önizleme + liste özeti); listenin tamamı seçili notta
                                       int tot = 0, dn0 = 0; List<String> open = new ArrayList<>();
-                                      for (List<Row> g : groups) for (Row x : g) { tot++; if (x.pri == 0) dn0++; else if (open.size() < 3 && x.lvl == 0) open.add("☐ " + x.title); }
+                                      for (List<Row> g : groups) for (Row x : g) { tot++; if (x.pri == 0) dn0++; else if (open.size() < 5 && x.lvl == 0) open.add("☐  " + x.title); }
+                                      h.big = "card"; h.lvl = n.pinned ? 1 : 0; h.title = n.title;
                                       if (h.title.isEmpty()) {
                                           String sn = h.snip; int nl = sn.indexOf('\n');
-                                          if (!sn.isEmpty()) { h.title = (n.pinned ? "📌 " : "") + (nl < 0 ? sn : sn.substring(0, nl)); h.snip = nl < 0 ? "" : sn.substring(nl + 1).trim(); }
-                                          else if (!open.isEmpty()) { h.title = (n.pinned ? "📌 " : "") + open.remove(0).substring(2); }
-                                          else h.title = "Başlıksız not";
+                                          if (sn.isEmpty() && open.isEmpty()) h.title = "Başlıksız not";
                                       }
                                       StringBuilder pv = new StringBuilder(h.snip);
                                       String[] pl = pv.toString().split("\n"); if (pl.length > 3) { pv = new StringBuilder(); for (int z = 0; z < 3; z++) pv.append(z > 0 ? "\n" : "").append(pl[z]); pv.append(" …"); }
                                       for (String o : open) pv.append(pv.length() > 0 ? "\n" : "").append(o);
-                                      if (tot > 0) pv.append(pv.length() > 0 ? "\n" : "").append("✓ ").append(dn0).append("/").append(tot).append(" tamam");
+                                      if (dn0 > 0) pv.append(pv.length() > 0 ? "\n" : "").append("+ ").append(dn0).append(" işaretli öğe");
                                       h.snip = pv.toString();
                                       out.add(h);
                                       continue;
@@ -1512,6 +1511,18 @@ jobs:
                           v.setTextViewText(R.id.h_text, r.title);
                           v.setTextViewTextSize(R.id.h_text, TypedValue.COMPLEX_UNIT_SP, 13 * sc);
                           v.setOnClickFillInIntent(R.id.h_text, fill);
+                      } else if (kind.equals("pano") && "card".equals(r.big)) {
+                          v = new RemoteViews(c.getPackageName(), R.layout.w_pcard);
+                          v.setTextViewText(R.id.pc_title, r.title);
+                          v.setViewVisibility(R.id.pc_title, r.title.isEmpty() ? View.GONE : View.VISIBLE);
+                          v.setTextViewText(R.id.pc_body, r.snip);
+                          v.setViewVisibility(R.id.pc_body, r.snip.isEmpty() ? View.GONE : View.VISIBLE);
+                          v.setViewVisibility(R.id.pc_pin, r.lvl == 1 ? View.VISIBLE : View.GONE);
+                          v.setTextViewTextSize(R.id.pc_title, TypedValue.COMPLEX_UNIT_SP, 17 * sc);
+                          v.setTextViewTextSize(R.id.pc_body, TypedValue.COMPLEX_UNIT_SP, 14.5f * sc);
+                          int cc = 0xFFF1F3F4; try { if (r.col != null) cc = Color.parseColor(r.col); } catch (Exception e) { }
+                          v.setInt(R.id.pc_bg, "setColorFilter", cc);
+                          v.setOnClickFillInIntent(R.id.pc_root, new Intent().putExtra("path", r.path).putExtra("tab", "pano").putExtra("direct", true));
                       } else if (kind.equals("pano") && "note".equals(r.big)) {
                           v = new RemoteViews(c.getPackageName(), R.layout.w_pnote);
                           v.setTextViewText(R.id.pn_title, r.title);
@@ -4558,6 +4569,26 @@ jobs:
               <TextView android:id="@+id/pn_body" android:layout_width="match_parent" android:layout_height="wrap_content" android:textColor="#606060" android:textSize="14sp" android:maxLines="6" android:ellipsize="end" android:layout_marginTop="2dp"/>
             </LinearLayout>
           </LinearLayout>
+          EOF_NOTLARIM
+          cat > "app/src/main/res/layout/w_pcard.xml" <<'EOF_NOTLARIM'
+          <?xml version="1.0" encoding="utf-8"?>
+          <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android" android:id="@+id/pc_root" android:layout_width="match_parent" android:layout_height="wrap_content"
+              android:paddingStart="10dp" android:paddingEnd="10dp" android:paddingTop="4dp" android:paddingBottom="4dp">
+            <ImageView android:id="@+id/pc_bg" android:layout_width="match_parent" android:layout_height="match_parent" android:src="@drawable/pc_shape" android:scaleType="fitXY" android:contentDescription="@null"/>
+            <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical" android:padding="14dp">
+              <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal">
+                <TextView android:id="@+id/pc_title" android:layout_width="0dp" android:layout_weight="1" android:layout_height="wrap_content" android:textColor="#202124" android:textSize="17sp" android:maxLines="2" android:ellipsize="end"/>
+                <TextView android:id="@+id/pc_pin" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginStart="8dp" android:text="📌" android:textSize="14sp" android:visibility="gone"/>
+              </LinearLayout>
+              <TextView android:id="@+id/pc_body" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="6dp" android:textColor="#3C4043" android:textSize="14.5sp" android:maxLines="8" android:ellipsize="end" android:lineSpacingExtra="3dp"/>
+            </LinearLayout>
+          </FrameLayout>
+          EOF_NOTLARIM
+          cat > "app/src/main/res/drawable/pc_shape.xml" <<'EOF_NOTLARIM'
+          <shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">
+            <solid android:color="#FFFFFF"/>
+            <corners android:radius="18dp"/>
+          </shape>
           EOF_NOTLARIM
           cat > "app/src/main/res/layout/w_task.xml" <<'EOF_NOTLARIM'
           <?xml version="1.0" encoding="utf-8"?>
