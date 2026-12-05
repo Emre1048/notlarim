@@ -670,19 +670,23 @@ jobs:
                   long now = System.currentTimeMillis();
                   List<Card> o = new ArrayList<>();
                   for (Card k : all(c)) if (k.due <= now) o.add(k);
-                  java.util.Collections.sort(o, (a, b) -> a.fresh != b.fresh ? (a.fresh ? 1 : -1) : Long.compare(a.due, b.due));
+                  java.util.Collections.sort(o, (a, b) -> { int x = byCat(a, b); if (x != 0) return x; return a.fresh != b.fresh ? (a.fresh ? 1 : -1) : Long.compare(a.due, b.due); });
                   return o;
               }
 
-              /** Seçili deste: "" = bugün bekleyenler, "t:etiket" = kategori, "p:sayfa" = sayfa, "*" = tüm kartlar. */
-              static String deck(Context c) { return c.getSharedPreferences("n", Context.MODE_PRIVATE).getString("card_deck", ""); }
+              /** Seçili deste: "" = bugün bekleyenler, "t:etiket" = kategori, "n:" = kategorisiz, "*" = tüm kartlar. */
+              static String deck(Context c) { String d = c.getSharedPreferences("n", Context.MODE_PRIVATE).getString("card_deck", ""); return d.startsWith("p:") ? "*" : d; /* sayfa desteleri kaldırıldı */ }
               static boolean inDeck(Card k, String d) {
                   if (d.isEmpty() || d.equals("*")) return true;
                   if (d.startsWith("t:")) { for (String t : k.tags) if (t.equalsIgnoreCase(d.substring(2))) return true; return false; }
-                  if (d.startsWith("p:")) return k.page.equals(d.substring(2));
+                  if (d.equals("n:")) return k.tags.isEmpty();
                   return true;
               }
-              static String deckName(String d) { return d.isEmpty() ? "Bugün" : d.equals("*") ? "Tüm kartlar" : d.startsWith("t:") ? "#" + d.substring(2) : d.substring(2); }
+              static String deckName(String d) { return d.isEmpty() ? "Bugün" : d.equals("*") ? "Tüm kartlar" : d.startsWith("t:") ? "#" + d.substring(2) : d.equals("n:") ? "Kategorisiz" : "Tüm kartlar"; }
+              /** Kartın kategorisi (ilk etiketi); etiketsizler en sona. */
+              static String cat(Card k) { return k.tags.isEmpty() ? "" : k.tags.get(0).toLowerCase(Store.TR); }
+              static final java.text.Collator TRC = java.text.Collator.getInstance(new java.util.Locale("tr"));
+              static int byCat(Card a, Card b) { boolean na = a.tags.isEmpty(), nb = b.tags.isEmpty(); if (na != nb) return na ? 1 : -1; return na ? 0 : TRC.compare(cat(a), cat(b)); }
               /** Widget kuyruğu: bugün modunda sadece bekleyenler; destede önce bekleyenler, sonra diğerleri (serbest çalışma). */
               static List<Card> queue(Context c) {
                   String d = deck(c);
@@ -690,7 +694,7 @@ jobs:
                   long now = System.currentTimeMillis();
                   List<Card> o = new ArrayList<>();
                   for (Card k : all(c)) if (inDeck(k, d)) o.add(k);
-                  java.util.Collections.sort(o, (a, b) -> { boolean da = a.due <= now, db = b.due <= now; if (da != db) return da ? -1 : 1; if (a.fresh != b.fresh) return a.fresh ? 1 : -1; return Long.compare(a.due, b.due); });
+                  java.util.Collections.sort(o, (a, b) -> { boolean da = a.due <= now, db = b.due <= now; if (da != db) return da ? -1 : 1; int x = byCat(a, b); if (x != 0) return x; if (a.fresh != b.fresh) return a.fresh ? 1 : -1; return Long.compare(a.due, b.due); });
                   return o;
               }
 
@@ -827,14 +831,14 @@ jobs:
                   new Thread(() -> {
                       List<Cards.Card> all = Cards.all(this);
                       long now = System.currentTimeMillis();
-                      Map<String, int[]> tags = new LinkedHashMap<>(), pages = new LinkedHashMap<>();
-                      int due = 0;
+                      Map<String, int[]> tags = new LinkedHashMap<>();
+                      int due = 0, nc = 0, ncd = 0;
                       for (Cards.Card k : all) {
                           boolean d = k.due <= now; if (d) due++;
                           for (String t : k.tags) { int[] x = tags.get(t); if (x == null) tags.put(t, x = new int[2]); x[0]++; if (d) x[1]++; }
-                          int[] p = pages.get(k.page); if (p == null) pages.put(k.page, p = new int[2]); p[0]++; if (d) p[1]++;
+                          if (k.tags.isEmpty()) { nc++; if (d) ncd++; }
                       }
-                      final int fd = due, fa = all.size();
+                      final int fd = due, fa = all.size(), fnc = nc, fncd = ncd;
                       runOnUiThread(() -> {
                           list.removeAllViews();
                           String cur = Cards.deck(this);
@@ -843,9 +847,7 @@ jobs:
                           if (!tags.isEmpty()) head(list, "KATEGORİLER");
                           List<String> tk = new ArrayList<>(tags.keySet()); java.util.Collections.sort(tk, java.text.Collator.getInstance(new java.util.Locale("tr")));
                           for (String t : tk) { int[] x = tags.get(t); add(list, "t:" + t, "#" + t, x[0] + " kart" + (x[1] > 0 ? " · " + x[1] + " bekliyor" : ""), cur); }
-                          if (!pages.isEmpty()) head(list, "SAYFALAR");
-                          List<String> pk = new ArrayList<>(pages.keySet()); java.util.Collections.sort(pk, java.text.Collator.getInstance(new java.util.Locale("tr")));
-                          for (String t : pk) { int[] x = pages.get(t); add(list, "p:" + t, "📄  " + t, x[0] + " kart" + (x[1] > 0 ? " · " + x[1] + " bekliyor" : ""), cur); }
+                          if (fnc > 0) add(list, "n:", "Kategorisiz", fnc + " kart" + (fncd > 0 ? " · " + fncd + " bekliyor" : ""), cur);
                           list.addView(notif = new LinearLayout(this));
                           notif.setOrientation(LinearLayout.VERTICAL);
                           drawNotif();
