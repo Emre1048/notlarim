@@ -651,10 +651,11 @@ function jTitle(d){var p=d.split('-');return +p[2]+' '+AYL[+p[1]-1]+' '+p[0]}
 /* ---- Mandala ---- */
 function mbOut(x){var L=['# Mandala hedefleri',''];(x.blocks||[]).forEach(function(b){L.push('## '+b.name+' ^'+b.id);(b.items||[]).forEach(function(it){L.push('- '+String(it.t).replace(/\n/g,' ')+' ^'+it.id)});L.push('')});
  return{dir:'Mandala/',name:'Hedefler',text:fm({id:'m_blocks',updated:x.u||undefined})+L.join('\n')}}
-function mbIn(path,text,mt){var s=split(text),blocks=[],cur=null;
- s.body.split('\n').forEach(function(l){var h=l.match(/^##\s+(.*?)(?:\s+\^([\w\-]+))?\s*$/);if(h){cur={id:h[2]||slug(h[1]),name:h[1],items:[]};blocks.push(cur);return}
-  var it=l.match(/^\s*- (?:\[.\]\s*)?(.*?)(?:\s+\^([\w\-]+))?\s*$/);if(it&&cur)cur.items.push({id:it[2]||cur.id+'-'+cur.items.length,t:it[1]})});
- return{id:'m_blocks',data:{blocks:blocks,u:Math.max(+s.fm.updated||0,mt||0)}}}
+function mbIn(path,text,mt){var s=split(text),blocks=[],cur=null,byId={},fix=false;
+ /* eşitleme çakışmasında iki sürüm satır satır birleşebiliyor: aynı kimlikli blok/maddelerin ilki kalır */
+ s.body.split('\n').forEach(function(l){var h=l.match(/^##\s+(.*?)(?:\s+\^([\w\-]+))?\s*$/);if(h){var bid=h[2]||slug(h[1]);if(byId[bid]){cur=byId[bid];fix=true;return}cur={id:bid,name:h[1],items:[]};byId[bid]=cur;blocks.push(cur);return}
+  var it=l.match(/^\s*- (?:\[.\]\s*)?(.*?)(?:\s+\^([\w\-]+))?\s*$/);if(it&&cur){var iid=it[2]||cur.id+'-'+cur.items.length;if(cur.items.some(function(x){return x.id===iid})){fix=true;return}cur.items.push({id:iid,t:it[1]})}});
+ return{id:'m_blocks',fix:fix,data:{blocks:blocks,u:Math.max(+s.fm.updated||0,mt||0)}}}
 function mcOut(id,x,blocks){var d=x.d||{},seen={},L=[];
  (blocks||[]).forEach(function(b){L.push('## '+b.name);(b.items||[]).forEach(function(it){seen[it.id]=1;var v=+d[it.id]||0;L.push('- ['+(v>0?'x':' ')+'] '+String(it.t).replace(/\n/g,' ')+(v>1?' (×'+v+')':'')+' ^'+it.id)});L.push('')});
  var other=Object.keys(d).filter(function(k){return !seen[k]});if(other.length){L.push('## Diğer');other.forEach(function(k){L.push('- ['+(d[k]>0?'x':' ')+'] '+k+(d[k]>1?' (×'+d[k]+')':'')+' ^'+k)})}
@@ -766,6 +767,7 @@ async function scanFiles(){var found=[];
  return found}
 async function readOne(f,file){var text=await file.text();if(lastTxt.get(f.path)===text){mt.set(f.path,file.lastModified);return null}
  var r=null;try{r=SER.inp(f.path,text,file.lastModified)}catch(e){console.error(f.path,e)}
+ if(r&&r.fix){delete r.fix;setTimeout(function(){queue(r.id)},1500)} /* bozuk (birleşmiş) dosyayı temiz hâliyle yeniden yaz */
  mt.set(f.path,file.lastModified);lastTxt.set(f.path,text);if(!r)return null;
  var prev=idOf.get(f.path);if(prev&&prev!==r.id){pathOf.delete(prev)}
  var other=pathOf.get(r.id);if(other&&other!==f.path&&mt.has(other)){if(r.id.indexOf('e-')===0){r.data.id=r.data.id+1;r.id='e-'+r.data.id}else r.id=r.id+'-'+(f.path.length%97)}

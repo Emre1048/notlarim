@@ -3360,9 +3360,9 @@ jobs:
                   Pattern hp = Pattern.compile("^##\\s+(.*?)(?:\\s+\\^([\\w-]+))?\\s*$"), ip = Pattern.compile("^\\s*- (?:\\[.\\]\\s*)?(.*?)(?:\\s+\\^([\\w-]+))?\\s*$");
                   for (String l : txt.split("\n")) {
                       Matcher h = hp.matcher(l);
-                      if (h.matches()) { cur = new MBlock(); cur.name = h.group(1); cur.id = h.group(2) != null ? h.group(2) : h.group(1); out.add(cur); continue; }
+                      if (h.matches()) { String bid = h.group(2) != null ? h.group(2) : h.group(1); MBlock ex = null; for (MBlock b : out) if (b.id.equals(bid)) ex = b; if (ex != null) { cur = ex; continue; } cur = new MBlock(); cur.name = h.group(1); cur.id = bid; out.add(cur); continue; }
                       Matcher m = ip.matcher(l);
-                      if (m.matches() && cur != null && !m.group(1).trim().isEmpty()) { MItem it = new MItem(); it.t = m.group(1); it.id = m.group(2) != null ? m.group(2) : cur.id + "-" + cur.items.size(); cur.items.add(it); }
+                      if (m.matches() && cur != null && !m.group(1).trim().isEmpty()) { String iid = m.group(2) != null ? m.group(2) : cur.id + "-" + cur.items.size(); boolean dup = false; for (MItem x : cur.items) if (x.id.equals(iid)) dup = true; if (dup) continue; MItem it = new MItem(); it.t = m.group(1); it.id = iid; cur.items.add(it); }
                   }
                   java.util.Map<String, Integer> d = mlog(c, today());
                   for (MBlock b : out) for (MItem it : b.items) { Integer v = d.get(it.id); it.n = v == null ? 0 : v; }
