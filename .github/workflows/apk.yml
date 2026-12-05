@@ -1387,18 +1387,18 @@ jobs:
                                       if (m.matches()) {
                                           ci++;
                                           int ind = m.group(1).replace("\t", "  ").length() / 2;
-                                          Row r = new Row(); r.title = Store.plain(m.group(3)); r.tid = String.valueOf(ci); r.path = n.path; r.pri = m.group(2).equals(" ") ? 4 : 0; r.tab = "pano"; r.lvl = ind;
+                                          Row r = new Row(); r.title = Store.plainLine(m.group(3)); r.tid = String.valueOf(ci); r.path = n.path; r.pri = m.group(2).equals(" ") ? 4 : 0; r.tab = "pano"; r.lvl = ind;
                                           java.util.regex.Matcher rm = rp.matcher(m.group(3));
                                           r.big = rm.find() ? "⏰ " + (rm.group(1).equals(Store.today()) ? "Bugün" : rm.group(1).substring(8) + "." + rm.group(1).substring(5, 7)) + (rm.group(2) != null ? " " + rm.group(2) : "") : "";
                                           if (ind == 0 || groups.isEmpty()) { List<Row> g = new ArrayList<>(); g.add(r); groups.add(g); } else groups.get(groups.size() - 1).add(r);
-                                      } else if (!l.trim().isEmpty() && bl < 5) { String pl0 = Store.plain(l); if (!pl0.isEmpty()) { sb.append(pl0).append('\n'); bl++; } }
+                                      } else if (!l.trim().isEmpty() && bl < 5) { String pl0 = Store.plainLine(l); if (!pl0.isEmpty()) { sb.append(pl0).append('\n'); bl++; } }
                                   }
                                   Row h = new Row(); h.big = "note"; h.title = n.title.isEmpty() ? "" : (n.pinned ? "📌 " : "") + n.title; h.snip = sb.toString().trim(); h.path = n.path; h.col = n.color; h.tab = "pano";
                                   if (!fl.startsWith("n:")) {
                                       // tüm notlar / etiket: her not tek kart (başlık + kısa önizleme + liste özeti); listenin tamamı seçili notta
                                       int tot = 0, dn0 = 0; List<String> open = new ArrayList<>();
                                       for (List<Row> g : groups) for (Row x : g) { tot++; if (x.pri == 0) dn0++; else if (open.size() < 5 && x.lvl == 0) open.add("☐  " + x.title); }
-                                      h.big = "card"; h.lvl = n.pinned ? 1 : 0; h.title = Store.plain(n.title); h.file = n.img;
+                                      h.big = "card"; h.lvl = n.pinned ? 1 : 0; h.title = Store.plainLine(n.title); h.file = n.img;
                                       if (h.title.isEmpty()) {
                                           String sn = h.snip; int nl = sn.indexOf('\n');
                                           if (sn.isEmpty() && open.isEmpty() && n.img == null) h.title = "Başlıksız not";
@@ -3393,7 +3393,7 @@ jobs:
 
               /* ---------- Pano notları (widget) ---------- */
               /** Markdown işaretlerini kaldırır: widget'ta Keep gibi düz yazı. */
-              static String plain(String l) {
+              static String plainLine(String l) {
                   if (l == null) return "";
                   return l.replaceAll("<!--[^>]*?-->", "").replaceAll("\\s*(📅|⏰)\\s?\\S+", "")
                       .replaceAll("^\\s*#{1,6}\\s+", "").replaceAll("^\\s*>\\s?", "").replaceAll("^\\s*[-*+]\\s+", "• ").replaceAll("^(\\s*)(\\d+)\\.\\s+", "$1$2. ")
