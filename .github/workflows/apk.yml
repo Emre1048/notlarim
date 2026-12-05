@@ -859,12 +859,12 @@ jobs:
                   r0.addView(chip("Şimdi dene", false, v -> new Thread(() -> CardNotify.fireNow(getApplicationContext())).start()));
                   int ev = CardNotify.every(this);
                   LinearLayout r1 = row("Ne sıklıkla");
-                  int[] mins = {15, 30, 60, 120, 180};
-                  String[] ml = {"15 dk", "30 dk", "1 saat", "2 saat", "3 saat"};
+                  int[] mins = {1, 2, 5, 10, 15, 30, 45, 60, 90, 120, 180, 240};
+                  String[] ml = {"1 dk", "2 dk", "5 dk", "10 dk", "15 dk", "30 dk", "45 dk", "1 saat", "1,5 saat", "2 saat", "3 saat", "4 saat"};
                   for (int i = 0; i < mins.length; i++) { final int m = mins[i]; r1.addView(chip(ml[i], ev == m, v -> { sp.edit().putInt("cn_min", m).apply(); CardNotify.reset(this); drawNotif(); })); }
                   int cn = CardNotify.count(this);
                   LinearLayout r2 = row("Her seferinde kaç kart");
-                  for (int i = 1; i <= 3; i++) { final int n = i; r2.addView(chip(i + " kart", cn == n, v -> { sp.edit().putInt("cn_n", n).apply(); drawNotif(); })); }
+                  for (int i : new int[]{1, 2, 3, 4, 5, 7, 10}) { final int n = i; r2.addView(chip(i + " kart", cn == n, v -> { sp.edit().putInt("cn_n", n).apply(); drawNotif(); })); }
                   int f = CardNotify.from(this), t = CardNotify.to(this);
                   LinearLayout r3 = row("Sessiz saatler (bu saatler dışında sorar)");
                   int[][] qs = {{8, 23}, {7, 22}, {9, 21}, {10, 24}};
@@ -1804,6 +1804,10 @@ jobs:
                   private void ocrDone(String id, String text, String err) {
                       final String js = "window.__ocrDone(" + JSONObject.quote(id) + "," + (text == null ? "null" : JSONObject.quote(text)) + "," + (err == null ? "null" : JSONObject.quote(err)) + ")";
                       runOnUiThread(() -> web.evaluateJavascript(js, null));
+                  }
+                  /** WebView içindeki (iframe dahil) bir yazı alanına dokunulunca klavyeyi kesin olarak aç. */
+                  @JavascriptInterface public void showKb() {
+                      runOnUiThread(() -> { try { if (web == null) return; if (!web.hasFocus()) web.requestFocus(); android.view.inputmethod.InputMethodManager imm = (android.view.inputmethod.InputMethodManager) getSystemService(INPUT_METHOD_SERVICE); if (imm != null) imm.showSoftInput(web, android.view.inputmethod.InputMethodManager.SHOW_IMPLICIT); } catch (Throwable t) { } });
                   }
                   @JavascriptInterface public void notify(String title, String body) {
                       try {
