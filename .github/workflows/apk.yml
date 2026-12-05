@@ -1708,7 +1708,8 @@ jobs:
               }
 
               @Override
-              protected void onPause() { super.onPause(); Store.updateAll(this); Reminders.scheduleAsync(this); }
+              protected void onPause() { super.onPause(); if (web != null) web.evaluateJavascript("window.dispatchEvent(new Event('androidpause'))", null); Store.updateAll(this); Reminders.scheduleAsync(this);
+                  final android.content.Context ac = getApplicationContext(); new android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(() -> Store.updateAll(ac), 2500); }
 
               @Override
               protected void onResume() { super.onResume(); Reminders.scheduleAsync(this); TgBot.pollAsync(this); if (web != null) web.evaluateJavascript("window.dispatchEvent(new Event('androidresume'))", null); }
