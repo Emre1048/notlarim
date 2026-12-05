@@ -73,6 +73,7 @@ jobs:
               <activity android:name=".NoteActivity" android:exported="false" android:theme="@style/Alt" android:excludeFromRecents="true" android:taskAffinity=".not" />
               <activity android:name=".PanoPick" android:exported="false" android:theme="@android:style/Theme.Translucent.NoTitleBar" android:excludeFromRecents="true" android:taskAffinity=".sec" />
               <activity android:name=".DeckActivity" android:exported="false" android:theme="@android:style/Theme.Translucent.NoTitleBar" android:excludeFromRecents="true" android:taskAffinity=".sec" />
+              <activity android:name=".GradeActivity" android:exported="false" android:theme="@android:style/Theme.DeviceDefault.Light.Dialog.NoActionBar" android:excludeFromRecents="true" android:taskAffinity=".grade" />
               <activity android:name=".PickActivity" android:exported="false" android:theme="@android:style/Theme.Material.Light.NoActionBar" android:excludeFromRecents="true" android:taskAffinity=".sec" />
               <activity android:name=".CaptureActivity" android:exported="false" android:theme="@style/Alt" android:excludeFromRecents="true" android:taskAffinity=".yakala" />
               <activity android:name=".ShareActivity" android:exported="true" android:label="Pano'ya ekle" android:theme="@style/Alt" android:windowSoftInputMode="adjustResize"
@@ -403,7 +404,11 @@ jobs:
                       nb.setContentIntent(bc(c, ANS, nid * 10, k, nid, 0));
                       nb.addAction(new Notification.Action.Builder(android.R.drawable.ic_menu_view, "Cevabı göster", bc(c, ANS, nid * 10 + 1, k, nid, 0)).build());
                   } else {
-                      for (int g = 0; g < 3; g++) nb.addAction(new Notification.Action.Builder(android.R.drawable.ic_menu_edit, GL[g], bc(c, GR, nid * 10 + 2 + g, k, nid, GV[g])).build());
+                      org.json.JSONObject sr = Cards.srOf(k);
+                      nb.addAction(new Notification.Action.Builder(android.R.drawable.ic_menu_edit, "Tekrar · 10 dk", bc(c, GR, nid * 10 + 2, k, nid, 0)).build());
+                      nb.addAction(new Notification.Action.Builder(android.R.drawable.ic_menu_edit, "İyi · " + Cards.label(sr, 2), bc(c, GR, nid * 10 + 3, k, nid, 2)).build());
+                      nb.addAction(new Notification.Action.Builder(android.R.drawable.ic_menu_edit, "Diğer…", GradeActivity.pi(c, k, "n", nid, nid * 10 + 4)).build());
+                      nb.setContentIntent(GradeActivity.pi(c, k, "n", nid, nid * 10 + 5));
                   }
                   ((NotificationManager) c.getSystemService(Context.NOTIFICATION_SERVICE)).notify(nid, nb.build());
               }
@@ -528,6 +533,7 @@ jobs:
                               v.setTextViewText(GB[g], GL[g] + "\n" + Cards.label(sr, g));
                               v.setOnClickPendingIntent(GB[g], W.bc(c, CardWidget.class, GRADE, 70 + g, String.valueOf(g)));
                           }
+                          v.setOnClickPendingIntent(R.id.k_g4, GradeActivity.pi(c, k, "w", 0, 79));
                       } else {
                           v.setViewVisibility(R.id.k_back, View.GONE);
                           v.setViewVisibility(R.id.k_show, View.VISIBLE);
@@ -689,12 +695,17 @@ jobs:
                   return mm == null ? null : mm.optJSONObject("sr");
               }
 
-              static boolean grade(Context c, Card k, int g) {
+              static boolean grade(Context c, Card k, int g) { return gradeWith(c, k, g, 0); }
+              /** "Sonra göster": ms sonra yeniden sor (uygulamadaki 10 dk … 1 yıl seçenekleri). */
+              static boolean gradeAt(Context c, Card k, long ms) { return gradeWith(c, k, -1, ms); }
+              static boolean gradeWith(Context c, Card k, int g, long ms) {
                   try {
                       String raw = Store.read(k.file);
                       JSONObject meta = meta(raw), mm = meta.optJSONObject(k.id);
                       if (mm == null) mm = new JSONObject();
-                      double[] s = sched(mm.optJSONObject("sr"), g);
+                      double[] s;
+                      if (g >= 0) s = sched(mm.optJSONObject("sr"), g);
+                      else { JSONObject o = mm.optJSONObject("sr"); double e = o == null ? 2.5 : o.optDouble("e", 2.5), r = o == null ? 0 : o.optDouble("r", 0); s = new double[]{Math.max(1, Math.round(ms / 864e5)), e, r + 1, System.currentTimeMillis() + ms}; }
                       JSONObject sr = new JSONObject();
                       sr.put("i", (long) s[0]); sr.put("e", Math.round(s[1] * 100) / 100.0); sr.put("r", (long) s[2]); sr.put("d", (long) s[3]);
                       mm.put("sr", sr); meta.put(k.id, mm);
@@ -2123,6 +2134,99 @@ jobs:
                       m.updateAppWidget(id, v);
                   }
                   m.notifyAppWidgetViewDataChanged(ids, R.id.pw_list);
+              }
+          }
+          EOF_NOTLARIM
+          cat > "app/src/main/java/com/emre/notlarim/GradeActivity.java" <<'EOF_NOTLARIM'
+          package com.emre.notlarim;
+
+          import android.app.Activity;
+          import android.app.NotificationManager;
+          import android.app.PendingIntent;
+          import android.appwidget.AppWidgetManager;
+          import android.content.ComponentName;
+          import android.content.Context;
+          import android.content.Intent;
+          import android.graphics.Typeface;
+          import android.graphics.drawable.GradientDrawable;
+          import android.os.Bundle;
+          import android.view.Gravity;
+          import android.view.ViewGroup;
+          import android.widget.LinearLayout;
+          import android.widget.ScrollView;
+          import android.widget.TextView;
+
+          /** Kart puanlama: Tekrar / Zor / İyi / Kolay ve uygulamadaki gibi "Sonra göster" (10 dk … 1 yıl). Widget'tan ve bildirimden açılır. */
+          public class GradeActivity extends Activity {
+              static final String[] LL = {"10 dk", "1 sa", "4 sa", "1 gün", "2 gün", "3 gün", "5 gün", "1 hafta", "2 hafta", "1 ay", "2 ay", "3 ay", "6 ay", "1 yıl"};
+              static final long[] LMS = {600000L, 3600000L, 14400000L, 86400000L, 172800000L, 259200000L, 432000000L, 604800000L, 1209600000L, 2592000000L, 5184000000L, 7776000000L, 15552000000L, 31536000000L};
+              static final String[] GL = {"Tekrar", "Zor", "İyi", "Kolay"};
+
+              static PendingIntent pi(Context c, Cards.Card k, String from, int nid, int code) {
+                  Intent i = new Intent(c, GradeActivity.class).putExtra("path", k.file.getAbsolutePath()).putExtra("id", k.id).putExtra("from", from).putExtra("nid", nid)
+                          .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK);
+                  return PendingIntent.getActivity(c, code, i, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+              }
+
+              Cards.Card k; String from; int nid;
+              int px(float d) { return Math.round(d * getResources().getDisplayMetrics().density); }
+
+              TextView btn(String t, boolean main, android.view.View.OnClickListener l) {
+                  TextView b = new TextView(this); b.setText(t); b.setGravity(Gravity.CENTER); b.setTextSize(14); b.setPadding(px(6), px(10), px(6), px(10));
+                  b.setTextColor(main ? 0xFFFFFFFF : 0xFF1F2328);
+                  GradientDrawable bg = new GradientDrawable(); bg.setCornerRadius(px(12)); bg.setColor(main ? 0xFF0F6E78 : 0xFFEFF3F3); b.setBackground(bg);
+                  b.setOnClickListener(l); return b;
+              }
+
+              @Override protected void onCreate(Bundle b) {
+                  super.onCreate(b);
+                  Intent in = getIntent(); from = in.getStringExtra("from"); nid = in.getIntExtra("nid", 0);
+                  String path = in.getStringExtra("path"), id = in.getStringExtra("id");
+                  for (Cards.Card x : Cards.all(this)) if (x.id.equals(id) && x.file.getAbsolutePath().equals(path)) { k = x; break; }
+                  if (k == null) { finish(); return; }
+                  ScrollView sv = new ScrollView(this);
+                  LinearLayout root = new LinearLayout(this); root.setOrientation(LinearLayout.VERTICAL); root.setPadding(px(18), px(16), px(18), px(16));
+                  sv.addView(root);
+                  TextView pg = new TextView(this); pg.setText("🃏 " + k.page); pg.setTextSize(12); pg.setTextColor(0xFF6B7177); root.addView(pg);
+                  TextView fr = new TextView(this); fr.setText(k.front.isEmpty() ? "(boş kart)" : k.front); fr.setTextSize(18); fr.setTypeface(null, Typeface.BOLD); fr.setTextColor(0xFF1F2328); fr.setPadding(0, px(6), 0, px(6)); root.addView(fr);
+                  TextView bk = new TextView(this); bk.setText("💡 " + (k.back.isEmpty() ? "(cevap yok)" : k.back)); bk.setTextSize(15); bk.setTextColor(0xFF33393F); bk.setPadding(0, 0, 0, px(12)); root.addView(bk);
+                  org.json.JSONObject sr = Cards.srOf(k);
+                  LinearLayout gr = new LinearLayout(this); gr.setOrientation(LinearLayout.HORIZONTAL);
+                  for (int g = 0; g < 4; g++) {
+                      final int gg = g;
+                      TextView t = btn(GL[g] + "\n" + Cards.label(sr, g), g == 2, v -> done(() -> Cards.grade(this, k, gg)));
+                      LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1); lp.setMargins(px(3), 0, px(3), 0);
+                      gr.addView(t, lp);
+                  }
+                  root.addView(gr);
+                  TextView lh = new TextView(this); lh.setText("Sonra göster"); lh.setTextSize(13); lh.setTextColor(0xFF6B7177); lh.setPadding(px(2), px(16), 0, px(6)); root.addView(lh);
+                  LinearLayout row = null;
+                  for (int i = 0; i < LL.length; i++) {
+                      if (i % 4 == 0) { row = new LinearLayout(this); row.setOrientation(LinearLayout.HORIZONTAL); root.addView(row); }
+                      final long ms = LMS[i];
+                      TextView t = btn(LL[i], false, v -> done(() -> Cards.gradeAt(this, k, ms)));
+                      LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1); lp.setMargins(px(3), px(3), px(3), px(3));
+                      row.addView(t, lp);
+                  }
+                  if (LL.length % 4 != 0) for (int i = LL.length % 4; i < 4; i++) { android.view.View sp = new android.view.View(this); row.addView(sp, new LinearLayout.LayoutParams(0, 1, 1)); }
+                  TextView cl = new TextView(this); cl.setText("Kapat"); cl.setGravity(Gravity.CENTER); cl.setTextColor(0xFF0F6E78); cl.setPadding(0, px(14), 0, px(4)); cl.setOnClickListener(v -> finish()); root.addView(cl);
+                  setContentView(sv);
+                  try { getWindow().setLayout(Math.min(getResources().getDisplayMetrics().widthPixels - px(24), px(440)), ViewGroup.LayoutParams.WRAP_CONTENT); } catch (Throwable e) { }
+              }
+
+              void done(Runnable r) {
+                  final Context a = getApplicationContext();
+                  new Thread(() -> {
+                      try { r.run(); } catch (Throwable e) { }
+                      try {
+                          if ("n".equals(from) && nid != 0) ((NotificationManager) a.getSystemService(Context.NOTIFICATION_SERVICE)).cancel(nid);
+                          if ("w".equals(from)) a.getSharedPreferences("n", Context.MODE_PRIVATE).edit().putString("card_key", "").putBoolean("card_show", false).apply();
+                          AppWidgetManager m = AppWidgetManager.getInstance(a);
+                          int[] ids = m.getAppWidgetIds(new ComponentName(a, CardWidget.class));
+                          if (ids.length > 0) a.sendBroadcast(new Intent(a, CardWidget.class).setAction(AppWidgetManager.ACTION_APPWIDGET_UPDATE).putExtra(AppWidgetManager.EXTRA_APPWIDGET_IDS, ids));
+                      } catch (Throwable e) { }
+                  }).start();
+                  finish();
               }
           }
           EOF_NOTLARIM
@@ -4386,6 +4490,7 @@ jobs:
               <TextView android:id="@+id/k_g1" style="@style/QBtn" android:background="@drawable/w_row" android:textSize="12sp"/>
               <TextView android:id="@+id/k_g2" style="@style/QBtn" android:textSize="12sp"/>
               <TextView android:id="@+id/k_g3" style="@style/QBtn" android:background="@drawable/w_row" android:textSize="12sp"/>
+              <TextView android:id="@+id/k_g4" style="@style/QBtn" android:background="@drawable/w_row" android:textSize="12sp" android:text="Diğer\n⋯"/>
             </LinearLayout>
           </LinearLayout>
           EOF_NOTLARIM
