@@ -120,7 +120,7 @@ jobs:
                 <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
                 <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_pano_info" />
               </receiver>
-              <receiver android:name=".MandalaWidget" android:exported="false" android:label="Notlarım: Mandala">
+              <receiver android:name=".MandalaWidget" android:exported="false" android:label="Notlarım: Alışkanlıklar">
                 <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
                 <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_mandala_info" />
               </receiver>
@@ -1975,7 +1975,7 @@ jobs:
 
               void head(Context c, RemoteViews v, int done, int all) {
                   v.setTextViewText(R.id.m_count, all == 0 ? "" : "Bugün " + done + "/" + all);
-                  v.setTextViewText(R.id.m_empty, all == 0 ? "Mandala hedeflerini uygulamada ekleyince burada görünür." : "🎉 Bugün hepsi tamam");
+                  v.setTextViewText(R.id.m_empty, all == 0 ? "Alışkanlıkları Görevler'de ya da Pano'da #alışkanlık ile ekleyince burada görünür." : "🎉 Bugün hepsi tamam");
               }
 
               @Override
@@ -1986,7 +1986,7 @@ jobs:
                       RemoteViews v = new RemoteViews(c.getPackageName(), R.layout.widget_mandala);
                       head(c, v, done, all);
                       v.setProgressBar(R.id.m_bar, Math.max(1, all), done, false);
-                      v.setOnClickPendingIntent(R.id.m_head, W.app(c, "mandala", base() + 91));
+                      v.setOnClickPendingIntent(R.id.m_head, W.app(c, "gorevler", base() + 91));
                       v.setOnClickPendingIntent(R.id.m_ref, W.bc(c, getClass(), REF, base() + 92, null));
                       Intent si = new Intent(c, ListService.class).putExtra("kind", kind()).putExtra("wid", id);
                       si.setData(Uri.parse("notlarim://" + kind() + "/" + id));
@@ -2012,7 +2012,7 @@ jobs:
               @Override void head(Context c, RemoteViews v, int done, int all) {
                   v.setTextViewText(R.id.m_title, "Kalanlar");
                   v.setTextViewText(R.id.m_count, all == 0 ? "" : (all - done) == 0 ? "hepsi tamam" : (all - done) + " kaldı");
-                  v.setTextViewText(R.id.m_empty, all == 0 ? "Mandala hedeflerini uygulamada ekleyince burada görünür." : "🎉 Bugün hepsi tamam");
+                  v.setTextViewText(R.id.m_empty, all == 0 ? "Alışkanlıkları Görevler'de ya da Pano'da #alışkanlık ile ekleyince burada görünür." : "🎉 Bugün hepsi tamam");
               }
           }
           EOF_NOTLARIM
@@ -3542,6 +3542,7 @@ jobs:
               }
               static String mtick(Context c, String id) {
                   if (id == null) return null;
+                  if (!id.startsWith("b:")) { String hr = htick(c, id); if (hr != null) return hr; }
                   if (id.startsWith("b:")) return mblock(c, id.substring(2));
                   String td = today();
                   List<MBlock> bs = mandala(c);
@@ -3555,15 +3556,40 @@ jobs:
               }
               static MBlock mfind(List<MBlock> bs, String bid) { for (MBlock b : bs) if (b.id.equals(bid)) return b; return null; }
               static boolean mdone(MBlock b) { if (b.items.isEmpty()) return false; for (MItem it : b.items) if (it.n <= 0) return false; return true; }
-              /** Ortadaki Zen'in 9 karesi: 8 madde (her biri kendi yönündeki bloğu tamamlar) + ortadaki Zen (hepsi). {tid, ad, yapıldı} */
+              /* ---------- Alışkanlıklar: Görevler/Alışkanlıklar/Alışkanlıklar.md (Mandala'nın yerine) ---------- */
+              static File habitFile(Context c) { return new File(new File(new File(root(c), "Görevler"), "Alışkanlıklar"), "Alışkanlıklar.md"); }
+              /** Bugünün alışkanlıkları: {id, ad, yapıldı} */
               static List<String[]> zen9(Context c) {
                   List<String[]> out = new ArrayList<>();
-                  List<MBlock> bs = mandala(c);
-                  if (bs.size() < 5) return out;
-                  MBlock z = bs.get(4);
-                  for (MItem it : z.items) out.add(new String[]{it.id, it.t, it.n > 0 ? "1" : "0"});
-                  if (!z.items.isEmpty()) out.add(new String[]{"b:" + z.id, z.name + " (hepsi)", mdone(z) ? "1" : "0"});
+                  String txt = read(habitFile(c)), td = today();
+                  java.util.Set<String> done = new java.util.HashSet<>();
+                  Pattern hp = Pattern.compile("^\\s*- (.+?)\\s+\\^([\\w-]+)\\s*$"), lp = Pattern.compile("^\\s*- (\\d{4}-\\d{2}-\\d{2}):\\s*(.*)$");
+                  boolean log = false; List<String[]> list = new ArrayList<>();
+                  for (String l : txt.split("\n")) {
+                      if (l.startsWith("## ")) { log = true; continue; }
+                      if (!log) { Matcher m = hp.matcher(l); if (m.matches()) list.add(new String[]{m.group(2), m.group(1).trim()}); }
+                      else { Matcher m = lp.matcher(l); if (m.matches() && m.group(1).equals(td)) for (String x : m.group(2).split("[,\\s]+")) if (!x.isEmpty()) done.add(x); }
+                  }
+                  for (String[] h : list) out.add(new String[]{h[0], h[1], done.contains(h[0]) ? "1" : "0"});
                   return out;
+              }
+              /** Alışkanlığı bugün için işaretler / geri alır. */
+              static synchronized String htick(Context c, String id) {
+                  File f = habitFile(c); String txt = read(f), td = today();
+                  if (txt.trim().isEmpty()) return null;
+                  List<String> L = new ArrayList<>(java.util.Arrays.asList(txt.split("\n", -1)));
+                  String name = null; for (String[] h : zen9(c)) if (h[0].equals(id)) name = h[1];
+                  if (name == null) return null;
+                  int hdr = -1; for (int i = 0; i < L.size(); i++) if (L.get(i).startsWith("## ")) { hdr = i; break; }
+                  if (hdr < 0) { while (!L.isEmpty() && L.get(L.size() - 1).trim().isEmpty()) L.remove(L.size() - 1); L.add(""); L.add("## Kayıt"); hdr = L.size() - 1; }
+                  int row = -1; for (int i = hdr + 1; i < L.size(); i++) if (L.get(i).matches("^\\s*- " + td + ":.*")) { row = i; break; }
+                  java.util.LinkedHashSet<String> ids = new java.util.LinkedHashSet<>();
+                  if (row >= 0) for (String x : L.get(row).replaceFirst("^\\s*- " + td + ":\\s*", "").split("[,\\s]+")) if (!x.isEmpty()) ids.add(x);
+                  boolean was = ids.contains(id); if (was) ids.remove(id); else ids.add(id);
+                  String line = "- " + td + ": " + String.join(", ", ids);
+                  if (row >= 0) { if (ids.isEmpty()) L.remove(row); else L.set(row, line); } else if (!ids.isEmpty()) L.add(hdr + 1, line);
+                  if (!write(f, String.join("\n", L))) return "Kaydedilemedi";
+                  return was ? "Geri alındı" : "✓ " + name;
               }
               /** Bloğun ortasındaki kare: hepsini bugün için tamamlar; hepsi tamamsa (kendi işaretlediklerini) geri alır. */
               static String mblock(Context c, String bid) {
@@ -3827,6 +3853,9 @@ jobs:
                       return describe(c, mode, rest, idx, null);
                   }
                   if (text.startsWith("@") && text.length() > 1) return describe(c, "not", text, idx, null);
+                  Pattern gtag = Pattern.compile("(?iu)(^|\\s)#(görev|gorev)(?=\\s|$)");
+                  if (gtag.matcher(text).find()) return describe(c, "gorev", gtag.matcher(text).replaceAll("$1").replaceAll("\\s+", " ").trim(), idx, null);
+                  if (Pattern.compile("(?iu)(^|\\s)#(alışkanlık|aliskanlik|doğumgünü|dogumgunu|sayaç|sayac|tema|kart|journal|şablon|sablon)(?=\\s|$)").matcher(text).find()) return describe(c, "not", text, idx, null);
                   if (Pattern.compile("\\[\\[[^\\]]+\\]\\]").matcher(text).find() || text.contains(" :: ") || Pattern.compile("(?i)(^|\\s)#card\\b").matcher(text).find())
                       return describe(c, "defter", text, idx, null);
                   String ph = titleHit(idx.pano, text);
@@ -3841,9 +3870,8 @@ jobs:
                   String[] ws = first.toLowerCase(TR).replaceAll("[.!?…]+$", "").trim().split("\\s+");
                   String lastW = ws[ws.length - 1];
                   boolean jour = JOUR.matcher(first).find() || FEEL.matcher(first).find(), fut = FUT1.matcher(first).find();
-                  if (text.matches("(?s)^\\s*-\\s\\[\\s?\\]\\s.*") || tp.projHit || tp.pri < 4 || (hasWhen && (!jour || fut)) || (!jour && TASKV.contains(lastW) && first.length() < 120 && !text.contains("\n")))
+                  if (text.matches("(?s)^\\s*-\\s\\[\\s?\\]\\s.*") || tp.pri < 4)
                       return describe(c, "gorev", text.replaceFirst("^\\s*-\\s\\[\\s?\\]\\s", ""), idx, null);
-                  if (jour && text.length() > 12) return describe(c, "gunluk", text, idx, null);
                   return describe(c, "not", text, idx, null);
               }
 
@@ -4273,7 +4301,7 @@ jobs:
               static String habitCmd(Context c, String raw, boolean toPing) {
                   java.util.Locale TR = new java.util.Locale("tr");
                   String t = raw.trim().toLowerCase(TR);
-                  if (t.matches("^/?(kalan|kalanlar|alışkanlık|alışkanlıklar|aliskanlik|mandala)[.!?]*$")) { String hl = habitList(c); return hl.isEmpty() ? "Mandala'da henüz alışkanlık yok." : hl; }
+                  if (t.matches("^/?(kalan|kalanlar|alışkanlık|alışkanlıklar|aliskanlik|mandala)[.!?]*$")) { String hl = habitList(c); return hl.isEmpty() ? "Henüz alışkanlık yok. Pano'ya #alışkanlık Spor gibi yaz." : hl; }
                   String rest = null;
                   java.util.regex.Matcher pm = java.util.regex.Pattern.compile("^(?:/yaptim|/m|yaptım|yaptim|yapıldı|yapildi|bitti|tamamladım|✓|✔|✅)\\s*[:\\-]?\\s*(.*)$", java.util.regex.Pattern.DOTALL).matcher(t);
                   if (pm.matches()) rest = pm.group(1).trim();
@@ -4281,7 +4309,7 @@ jobs:
                   if (rest == null && toPing && nw.matches("^[\\d\\s,;.+/&-]+(?:\\s*ve\\s*[\\d\\s,;.+/&-]+)*$") && nw.matches(".*\\d.*")) rest = t;
                   if (rest == null) return null;
                   List<String[]> flat = Store.zen9(c);
-                  if (flat.isEmpty()) return "Mandala'da henüz alışkanlık yok.";
+                  if (flat.isEmpty()) return "Henüz alışkanlık yok. Pano'ya #alışkanlık Spor gibi yaz.";
                   java.util.LinkedHashSet<String[]> pick = new java.util.LinkedHashSet<>(); List<String> miss = new java.util.ArrayList<>();
                   String[] parts = rest.split("\\s*(?:,|;|\\+|&|/|\\bve\\b|\\n)\\s*");
                   for (String part : parts) {
@@ -4298,7 +4326,7 @@ jobs:
                   List<String> done = new java.util.ArrayList<>(), already = new java.util.ArrayList<>();
                   for (String[] it : pick) { if (it[2].equals("1")) { already.add(it[1]); continue; } String r = Store.mtick(c, it[0]); if (r != null && r.startsWith("✓")) done.add(it[1]); else miss.add(it[1] + " (kaydedilemedi)"); }
                   StringBuilder sb = new StringBuilder();
-                  if (!done.isEmpty()) sb.append("✓ Mandala: ").append(String.join(", ", done));
+                  if (!done.isEmpty()) sb.append("✓ ").append(String.join(", ", done));
                   if (!already.isEmpty()) sb.append(sb.length() > 0 ? "\n" : "").append("Zaten yapılmıştı: ").append(String.join(", ", already));
                   if (!miss.isEmpty()) sb.append(sb.length() > 0 ? "\n" : "").append("Bulunamadı: ").append(String.join(", ", miss));
                   String hl = habitList(c); if (!hl.isEmpty()) sb.append("\n\n").append(hl);
@@ -4322,7 +4350,7 @@ jobs:
                       String t = m.optString("text", m.optString("caption", "")).trim();
                       long mid = m.optLong("message_id");
                       if (t.isEmpty()) { send(c, chat, "Şimdilik sadece yazı ekleyebiliyorum.", mid); continue; }
-                      if (t.equals("/start") || t.equals("/yardim") || t.equals("/help")) { send(c, chat, "Yaz → Notlarım'a eklerim.\n@başlık … → o nota\n?kelime → ara\nyaptım 2 5 → Mandala'da işaretle\nkalan → kalan alışkanlıklar", mid); continue; }
+                      if (t.equals("/start") || t.equals("/yardim") || t.equals("/help")) { send(c, chat, "Yaz → Notlarım'a eklerim.\n@başlık … → o nota\n?kelime → ara\nyaptım 2 5 → alışkanlığı işaretle\nkalan → kalan alışkanlıklar", mid); continue; }
                       JSONObject rt = m.optJSONObject("reply_to_message"); long rto = rt == null ? 0 : rt.optLong("message_id");
                       boolean toPing = rto > 0 && (rto == p.getLong("ping_mid", 0) || rto == p.getLong("ping_prev", 0));
                       String hb = null; try { hb = habitCmd(c, t, toPing); } catch (Throwable e) { hb = null; }
@@ -4725,7 +4753,7 @@ jobs:
                   android:paddingStart="14dp" android:paddingEnd="6dp" android:paddingTop="10dp" android:paddingBottom="4dp">
                 <ImageView android:layout_width="26dp" android:layout_height="26dp" android:src="@drawable/m_logo" android:contentDescription="Mandala"/>
                 <TextView android:id="@+id/m_title" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginStart="12dp"
-                    android:text="Mandala" android:textColor="#16A3B8" android:textSize="19sp" android:textStyle="bold"/>
+                    android:text="Alışkanlıklar" android:textColor="#16A3B8" android:textSize="19sp" android:textStyle="bold"/>
                 <TextView android:id="@+id/m_count" android:layout_width="0dp" android:layout_weight="1" android:layout_height="wrap_content" android:layout_marginStart="10dp"
                     android:textColor="#808080" android:textSize="14sp" android:maxLines="1"/>
                 <TextView android:id="@+id/m_ref" android:layout_width="40dp" android:layout_height="40dp" android:gravity="center" android:text="⟳" android:textColor="#808080" android:textSize="20sp"/>
@@ -4735,7 +4763,7 @@ jobs:
               <FrameLayout android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1">
                 <ListView android:id="@+id/m_list" android:layout_width="match_parent" android:layout_height="match_parent" android:divider="#26888888" android:dividerHeight="1dp"/>
                 <TextView android:id="@+id/m_empty" android:layout_width="match_parent" android:layout_height="match_parent" android:gravity="center" android:padding="16dp"
-                    android:textColor="#808080" android:textSize="14sp" android:text="Mandala hedeflerini uygulamada ekleyince burada görünür."/>
+                    android:textColor="#808080" android:textSize="14sp" android:text="Alışkanlıkları Görevler'de ya da Pano'da #alışkanlık ile ekleyince burada görünür."/>
               </FrameLayout>
             </LinearLayout>
           </FrameLayout>
@@ -4830,8 +4858,8 @@ jobs:
             <string name="w_search">Tüm uygulamalarda ara</string>
             <string name="w_cards">Defter kartlarını çalış</string>
             <string name="w_pano">Pano notların: etikete, sabitlenene ya da tek nota göre; kutucukları işaretle</string>
-            <string name="w_mandala">Mandala hedeflerin: bugün yaptıklarını işaretle</string>
-            <string name="w_kalan">Bugün kalan Mandala maddeleri: yaptıkça listeden kalkar</string>
+            <string name="w_mandala">Alışkanlıkların: bugün yaptıklarını işaretle</string>
+            <string name="w_kalan">Bugün kalan alışkanlıklar: yaptıkça listeden kalkar</string>
             <string name="w_counters">Doğum günü, yıldönümü ve geri sayım sayaçları</string>
             <string name="w_smartadd">Akıllı ekle: yazdığın şeyi doğru yere koyar</string>
             <string name="w_smartsearch">Akıllı ara: yazdıkça tüm notlarda sonuç</string>
