@@ -337,7 +337,7 @@ jobs:
 
           /** Belirli aralıklarla rastgele kart(lar)ı bildirim olarak sorar: önce soru, "Cevap" ile cevap, sonra puan. */
           public class CardNotify extends BroadcastReceiver {
-              static final String FIRE = "com.emre.notlarim.KART_BILDIR", ANS = "com.emre.notlarim.KART_CEVAP", GR = "com.emre.notlarim.KART_NOT";
+              static final String FIRE = "com.emre.notlarim.KART_BILDIR", ANS = "com.emre.notlarim.KART_CEVAP", GR = "com.emre.notlarim.KART_NOT", AUTO = "com.emre.notlarim.KART_OTOCEVAP";
               static final int[] GV = {0, 2, 3};
               static final String[] GL = {"Tekrar", "İyi", "Kolay"};
 
@@ -347,6 +347,17 @@ jobs:
               static int count(Context c) { return sp(c).getInt("cn_n", 1); }
               static int from(Context c) { return sp(c).getInt("cn_from", 8); }
               static int to(Context c) { return sp(c).getInt("cn_to", 23); }
+              /** Saat için: soru gittikten kaç saniye sonra cevap ayrı bir bildirim olarak gelsin (0 = kapalı). */
+              static int autoSec(Context c) { return sp(c).getInt("cn_auto", 60); }
+              static void scheduleAuto(Context c, Cards.Card k, int nid) {
+                  int sec = autoSec(c); if (sec <= 0) return;
+                  try {
+                      AlarmManager am = (AlarmManager) c.getSystemService(Context.ALARM_SERVICE);
+                      PendingIntent p = bc(c, AUTO, nid * 10 + 9, k, nid, 0);
+                      long at = System.currentTimeMillis() + sec * 1000L;
+                      if (Build.VERSION.SDK_INT < 31 || am.canScheduleExactAlarms()) am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, p); else am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, p);
+                  } catch (Throwable e) { }
+              }
 
               static PendingIntent firePi(Context c) {
                   return PendingIntent.getBroadcast(c, 88, new Intent(c, CardNotify.class).setAction(FIRE), PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
@@ -410,6 +421,7 @@ jobs:
                       nb.addAction(new Notification.Action.Builder(android.R.drawable.ic_menu_edit, "Diğer…", GradeActivity.pi(c, k, "n", nid, nid * 10 + 4)).build());
                       nb.setContentIntent(GradeActivity.pi(c, k, "n", nid, nid * 10 + 5));
                   }
+                  if (answer) { android.os.Bundle ex = new android.os.Bundle(); ex.putBoolean("ans", true); nb.addExtras(ex); }
                   ((NotificationManager) c.getSystemService(Context.NOTIFICATION_SERVICE)).notify(nid, nb.build());
               }
 
@@ -424,7 +436,7 @@ jobs:
               static void fireNow(Context c) {
                   List<Cards.Card> ks = pickRandom(c, count(c));
                   int i = 0;
-                  for (Cards.Card k : ks) post(c, k, 9100 + i++, false);
+                  for (Cards.Card k : ks) { int nid = 9100 + i++; post(c, k, nid, false); scheduleAuto(c, k, nid); }
               }
 
               static Cards.Card find(Context c, String path, String id) {
@@ -444,6 +456,14 @@ jobs:
                               long now = System.currentTimeMillis();
                               if (on(a) && fit(a, now) == now) fireNow(a);
                               schedule(a);
+                          } else if (AUTO.equals(act)) {
+                              // soru hâlâ duruyorsa (cevaba bakılmadıysa) cevabı yeni bir bildirim olarak gönder: saate de düşer
+                              Cards.Card k = find(a, in.getStringExtra("path"), in.getStringExtra("id"));
+                              int nid = in.getIntExtra("nid", 9100);
+                              NotificationManager nm = (NotificationManager) a.getSystemService(Context.NOTIFICATION_SERVICE);
+                              boolean open = false;
+                              try { for (android.service.notification.StatusBarNotification sb : nm.getActiveNotifications()) if (sb.getId() == nid && !sb.getNotification().extras.getBoolean("ans", false)) open = true; } catch (Throwable e) { open = true; }
+                              if (k != null && open) { nm.cancel(nid); post(a, k, nid, true); }
                           } else if (ANS.equals(act) || GR.equals(act)) {
                               Cards.Card k = find(a, in.getStringExtra("path"), in.getStringExtra("id"));
                               int nid = in.getIntExtra("nid", 9100);
@@ -876,6 +896,11 @@ jobs:
                   int cn = CardNotify.count(this);
                   LinearLayout r2 = row("Her seferinde kaç kart");
                   for (int i : new int[]{1, 2, 3, 4, 5, 7, 10}) { final int n = i; r2.addView(chip(i + " kart", cn == n, v -> { sp.edit().putInt("cn_n", n).apply(); drawNotif(); })); }
+                  int au = CardNotify.autoSec(this);
+                  LinearLayout ra = row("Cevap saate de gelsin (soru gittikten sonra, ayrı bildirim olarak)");
+                  int[] aus = {0, 20, 30, 60, 120, 300};
+                  String[] al = {"Kapalı", "20 sn", "30 sn", "1 dk", "2 dk", "5 dk"};
+                  for (int i = 0; i < aus.length; i++) { final int x = aus[i]; ra.addView(chip(al[i], au == x, v -> { sp.edit().putInt("cn_auto", x).apply(); drawNotif(); })); }
                   int f = CardNotify.from(this), t = CardNotify.to(this);
                   LinearLayout r3 = row("Sessiz saatler (bu saatler dışında sorar)");
                   int[][] qs = {{8, 23}, {7, 22}, {9, 21}, {10, 24}};
