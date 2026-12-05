@@ -1299,6 +1299,7 @@ jobs:
 
           import android.content.Context;
           import android.content.Intent;
+          import android.graphics.BitmapFactory;
           import android.graphics.Color;
           import android.graphics.Typeface;
           import android.text.SpannableString;
@@ -1386,21 +1387,21 @@ jobs:
                                       if (m.matches()) {
                                           ci++;
                                           int ind = m.group(1).replace("\t", "  ").length() / 2;
-                                          Row r = new Row(); r.title = m.group(3).replaceAll("\\s*<!--[^>]*?-->", "").replaceAll("\\s*(📅|⏰)\\s?\\S+", "").replaceAll("</?(u|mark)>|\\*\\*|~~", "").trim(); r.tid = String.valueOf(ci); r.path = n.path; r.pri = m.group(2).equals(" ") ? 4 : 0; r.tab = "pano"; r.lvl = ind;
+                                          Row r = new Row(); r.title = Store.plain(m.group(3)); r.tid = String.valueOf(ci); r.path = n.path; r.pri = m.group(2).equals(" ") ? 4 : 0; r.tab = "pano"; r.lvl = ind;
                                           java.util.regex.Matcher rm = rp.matcher(m.group(3));
                                           r.big = rm.find() ? "⏰ " + (rm.group(1).equals(Store.today()) ? "Bugün" : rm.group(1).substring(8) + "." + rm.group(1).substring(5, 7)) + (rm.group(2) != null ? " " + rm.group(2) : "") : "";
                                           if (ind == 0 || groups.isEmpty()) { List<Row> g = new ArrayList<>(); g.add(r); groups.add(g); } else groups.get(groups.size() - 1).add(r);
-                                      } else if (!l.trim().isEmpty() && bl < 5) { sb.append(l.replaceAll("^\\s*[-*+]\\s+", "• ").replaceAll("^#+\\s*", "").replaceAll("\\*\\*|__|==|~~|</?(u|mark)>", "")).append('\n'); bl++; }
+                                      } else if (!l.trim().isEmpty() && bl < 5) { String pl0 = Store.plain(l); if (!pl0.isEmpty()) { sb.append(pl0).append('\n'); bl++; } }
                                   }
                                   Row h = new Row(); h.big = "note"; h.title = n.title.isEmpty() ? "" : (n.pinned ? "📌 " : "") + n.title; h.snip = sb.toString().trim(); h.path = n.path; h.col = n.color; h.tab = "pano";
                                   if (!fl.startsWith("n:")) {
                                       // tüm notlar / etiket: her not tek kart (başlık + kısa önizleme + liste özeti); listenin tamamı seçili notta
                                       int tot = 0, dn0 = 0; List<String> open = new ArrayList<>();
                                       for (List<Row> g : groups) for (Row x : g) { tot++; if (x.pri == 0) dn0++; else if (open.size() < 5 && x.lvl == 0) open.add("☐  " + x.title); }
-                                      h.big = "card"; h.lvl = n.pinned ? 1 : 0; h.title = n.title;
+                                      h.big = "card"; h.lvl = n.pinned ? 1 : 0; h.title = Store.plain(n.title); h.file = n.img;
                                       if (h.title.isEmpty()) {
                                           String sn = h.snip; int nl = sn.indexOf('\n');
-                                          if (sn.isEmpty() && open.isEmpty()) h.title = "Başlıksız not";
+                                          if (sn.isEmpty() && open.isEmpty() && n.img == null) h.title = "Başlıksız not";
                                       }
                                       StringBuilder pv = new StringBuilder(h.snip);
                                       String[] pl = pv.toString().split("\n"); if (pl.length > 3) { pv = new StringBuilder(); for (int z = 0; z < 3; z++) pv.append(z > 0 ? "\n" : "").append(pl[z]); pv.append(" …"); }
@@ -1487,6 +1488,28 @@ jobs:
                       rows = out;
                   }
 
+                  /** Kart görseli: küçültülmüş, üst köşeleri yuvarlatılmış. */
+                  android.graphics.Bitmap cardImg(String path) {
+                      try {
+                          BitmapFactory.Options o = new BitmapFactory.Options(); o.inJustDecodeBounds = true; BitmapFactory.decodeFile(path, o);
+                          if (o.outWidth <= 0) return null;
+                          int ss = 1; while (o.outWidth / (ss * 2) >= 560) ss *= 2;
+                          o = new BitmapFactory.Options(); o.inSampleSize = ss; android.graphics.Bitmap b = BitmapFactory.decodeFile(path, o);
+                          if (b == null) return null;
+                          try { int rot = new android.media.ExifInterface(path).getAttributeInt(android.media.ExifInterface.TAG_ORIENTATION, 1); int dg = rot == 6 ? 90 : rot == 3 ? 180 : rot == 8 ? 270 : 0; if (dg != 0) { android.graphics.Matrix mx = new android.graphics.Matrix(); mx.postRotate(dg); b = android.graphics.Bitmap.createBitmap(b, 0, 0, b.getWidth(), b.getHeight(), mx, true); } } catch (Throwable t) { }
+                          int w = Math.min(560, b.getWidth()), h = Math.round(b.getHeight() * (w / (float) b.getWidth()));
+                          int maxH = Math.round(w * 0.75f), oh = Math.min(h, maxH);
+                          android.graphics.Bitmap out = android.graphics.Bitmap.createBitmap(w, oh, android.graphics.Bitmap.Config.ARGB_8888);
+                          android.graphics.Canvas cv = new android.graphics.Canvas(out);
+                          float rad = 18 * c.getResources().getDisplayMetrics().density * (w / (float) Math.max(1, c.getResources().getDisplayMetrics().widthPixels - Math.round(40 * c.getResources().getDisplayMetrics().density)));
+                          android.graphics.Path pth = new android.graphics.Path(); pth.addRoundRect(new android.graphics.RectF(0, 0, w, oh), new float[]{rad, rad, rad, rad, 0, 0, 0, 0}, android.graphics.Path.Direction.CW);
+                          cv.clipPath(pth);
+                          android.graphics.Rect src = new android.graphics.Rect(0, Math.max(0, (b.getHeight() - Math.round(oh * b.getWidth() / (float) w)) / 2), b.getWidth(), 0); src.bottom = Math.min(b.getHeight(), src.top + Math.round(oh * b.getWidth() / (float) w));
+                          cv.drawBitmap(b, src, new android.graphics.Rect(0, 0, w, oh), new android.graphics.Paint(android.graphics.Paint.FILTER_BITMAP_FLAG));
+                          return out;
+                      } catch (Throwable t) { return null; }
+                  }
+
                   @Override
                   public RemoteViews getViewAt(int p) {
                       if (p >= rows.size()) return null;
@@ -1518,6 +1541,8 @@ jobs:
                           v.setTextViewText(R.id.pc_body, r.snip);
                           v.setViewVisibility(R.id.pc_body, r.snip.isEmpty() ? View.GONE : View.VISIBLE);
                           v.setViewVisibility(R.id.pc_pin, r.lvl == 1 ? View.VISIBLE : View.GONE);
+                          android.graphics.Bitmap bm = r.file == null ? null : cardImg(r.file);
+                          if (bm != null) { v.setImageViewBitmap(R.id.pc_img, bm); v.setViewVisibility(R.id.pc_img, View.VISIBLE); } else v.setViewVisibility(R.id.pc_img, View.GONE);
                           v.setTextViewTextSize(R.id.pc_title, TypedValue.COMPLEX_UNIT_SP, 17 * sc);
                           v.setTextViewTextSize(R.id.pc_body, TypedValue.COMPLEX_UNIT_SP, 14.5f * sc);
                           int cc = 0xFFF1F3F4; try { if (r.col != null) cc = Color.parseColor(r.col); } catch (Exception e) { }
@@ -3367,7 +3392,16 @@ jobs:
               }
 
               /* ---------- Pano notları (widget) ---------- */
-              static class PNote { String title, body, path, color; boolean pinned; long updated; List<String> tags = new ArrayList<>(); }
+              /** Markdown işaretlerini kaldırır: widget'ta Keep gibi düz yazı. */
+              static String plain(String l) {
+                  if (l == null) return "";
+                  return l.replaceAll("<!--[^>]*?-->", "").replaceAll("\\s*(📅|⏰)\\s?\\S+", "")
+                      .replaceAll("^\\s*#{1,6}\\s+", "").replaceAll("^\\s*>\\s?", "").replaceAll("^\\s*[-*+]\\s+", "• ").replaceAll("^(\\s*)(\\d+)\\.\\s+", "$1$2. ")
+                      .replaceAll("\\[\\[([^\\]|]+)\\|([^\\]]+)\\]\\]", "$2").replaceAll("\\[\\[([^\\]]+)\\]\\]", "$1")
+                      .replaceAll("!?\\[([^\\]]*)\\]\\([^)]*\\)", "$1").replaceAll("</?(u|mark|b|i|s|br)\\s*/?>", "")
+                      .replaceAll("\\*\\*|__|==|~~|`", "").replaceAll("(^|[\\s(])\\*([^*\\s][^*]*)\\*", "$1$2").replaceAll("^-{3,}$|^\\*{3,}$", "").trim();
+              }
+              static class PNote { String title, body, path, color, img; boolean pinned; long updated; List<String> tags = new ArrayList<>(); }
               static List<PNote> pano(Context c) {
                   List<PNote> out = new ArrayList<>();
                   File[] fs = new File(root(c), "Pano").listFiles();
@@ -3384,7 +3418,15 @@ jobs:
                       Matcher cm = Pattern.compile("\\ncolor:\\s*\"?(#[0-9a-fA-F]{6})").matcher(head); n.color = cm.find() ? cm.group(1) : null;
                       Matcher tm = Pattern.compile("\\ntags:\\s*\\[(.*)\\]").matcher(head);
                       if (tm.find()) for (String x : tm.group(1).split(",")) { String y = x.trim().replaceAll("^[\"']|[\"']$", ""); if (!y.isEmpty() && !n.tags.contains(y)) n.tags.add(y); }
-                      String body = stripFm(raw).replaceAll("(?m)^!\\[\\[[^\\]]*\\]\\].*$", "").replaceAll("%%[^%]*%%", "").trim();
+                      Matcher im = Pattern.compile("!\\[\\[([^\\]|]+)|!\\[[^\\]]*\\]\\(([^)\\s]+)").matcher(raw);
+                      while (n.img == null && im.find()) {
+                          String ip = im.group(1) != null ? im.group(1) : im.group(2);
+                          try { ip = java.net.URLDecoder.decode(ip.trim(), "UTF-8"); } catch (Exception x) { }
+                          if (!ip.matches("(?i).*\\.(jpe?g|png|webp|gif|heic)$")) continue;
+                          for (File cand : new File[]{new File(root(c), ip), new File(new File(root(c), "Pano"), ip), new File(new File(root(c), "ekler"), new File(ip).getName())})
+                              if (cand.isFile()) { n.img = cand.getAbsolutePath(); break; }
+                      }
+                      String body = stripFm(raw).replaceAll("(?m)^!\\[\\[[^\\]]*\\]\\].*$", "").replaceAll("(?m)^!\\[[^\\]]*\\]\\([^)]*\\).*$", "").replaceAll("%%[^%]*%%", "").trim();
                       Matcher hm = tg.matcher(n.title + "\n" + body);
                       while (hm.find()) if (!n.tags.contains(hm.group(1))) n.tags.add(hm.group(1));
                       n.body = body;
@@ -4575,12 +4617,15 @@ jobs:
           <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android" android:id="@+id/pc_root" android:layout_width="match_parent" android:layout_height="wrap_content"
               android:paddingStart="10dp" android:paddingEnd="10dp" android:paddingTop="4dp" android:paddingBottom="4dp">
             <ImageView android:id="@+id/pc_bg" android:layout_width="match_parent" android:layout_height="match_parent" android:src="@drawable/pc_shape" android:scaleType="fitXY" android:contentDescription="@null"/>
+            <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical">
+              <ImageView android:id="@+id/pc_img" android:layout_width="match_parent" android:layout_height="wrap_content" android:adjustViewBounds="true" android:scaleType="fitXY" android:visibility="gone" android:contentDescription="@null"/>
             <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical" android:padding="14dp">
               <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal">
                 <TextView android:id="@+id/pc_title" android:layout_width="0dp" android:layout_weight="1" android:layout_height="wrap_content" android:textColor="#202124" android:textSize="17sp" android:maxLines="2" android:ellipsize="end"/>
                 <TextView android:id="@+id/pc_pin" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginStart="8dp" android:text="📌" android:textSize="14sp" android:visibility="gone"/>
               </LinearLayout>
               <TextView android:id="@+id/pc_body" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="6dp" android:textColor="#3C4043" android:textSize="14.5sp" android:maxLines="8" android:ellipsize="end" android:lineSpacingExtra="3dp"/>
+            </LinearLayout>
             </LinearLayout>
           </FrameLayout>
           EOF_NOTLARIM
