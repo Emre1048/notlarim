@@ -1393,14 +1393,32 @@ jobs:
                                       } else if (!l.trim().isEmpty() && bl < 5) { sb.append(l.replaceAll("^\\s*[-*+]\\s+", "• ").replaceAll("^#+\\s*", "").replaceAll("\\*\\*|__|==|~~|</?(u|mark)>", "")).append('\n'); bl++; }
                                   }
                                   Row h = new Row(); h.big = "note"; h.title = n.title.isEmpty() ? "" : (n.pinned ? "📌 " : "") + n.title; h.snip = sb.toString().trim(); h.path = n.path; h.col = n.color; h.tab = "pano";
-                                  out.add(h);
+                                  if (!fl.startsWith("n:")) {
+                                      // tüm notlar / etiket: her not tek kart (başlık + kısa önizleme + liste özeti); listenin tamamı seçili notta
+                                      int tot = 0, dn0 = 0; List<String> open = new ArrayList<>();
+                                      for (List<Row> g : groups) for (Row x : g) { tot++; if (x.pri == 0) dn0++; else if (open.size() < 3 && x.lvl == 0) open.add("☐ " + x.title); }
+                                      if (h.title.isEmpty()) {
+                                          String sn = h.snip; int nl = sn.indexOf('\n');
+                                          if (!sn.isEmpty()) { h.title = (n.pinned ? "📌 " : "") + (nl < 0 ? sn : sn.substring(0, nl)); h.snip = nl < 0 ? "" : sn.substring(nl + 1).trim(); }
+                                          else if (!open.isEmpty()) { h.title = (n.pinned ? "📌 " : "") + open.remove(0).substring(2); }
+                                          else h.title = "Başlıksız not";
+                                      }
+                                      StringBuilder pv = new StringBuilder(h.snip);
+                                      String[] pl = pv.toString().split("\n"); if (pl.length > 3) { pv = new StringBuilder(); for (int z = 0; z < 3; z++) pv.append(z > 0 ? "\n" : "").append(pl[z]); pv.append(" …"); }
+                                      for (String o : open) pv.append(pv.length() > 0 ? "\n" : "").append(o);
+                                      if (tot > 0) pv.append(pv.length() > 0 ? "\n" : "").append("✓ ").append(dn0).append("/").append(tot).append(" tamam");
+                                      h.snip = pv.toString();
+                                      out.add(h);
+                                      continue;
+                                  }
+                                  if (!h.title.isEmpty() || !h.snip.isEmpty()) out.add(h);
                                   List<Row> dn = new ArrayList<>(); int dc = 0;
                                   for (List<Row> g : groups) {
                                       Row p = g.get(0);
                                       boolean kids = g.size() > 1;
                                       String key = n.path + "#" + p.title;
                                       boolean col = kids && cols.contains(key);
-                                      if (kids) { p.ckey = key; int open = 0; for (int x = 1; x < g.size(); x++) if (g.get(x).pri != 0) open++; p.big = (p.big.isEmpty() ? "" : p.big + "  ") + (col ? "▸ " + (g.size() - 1) : "▾"); }
+                                      if (kids) { p.ckey = key; int open = 0; for (int x = 1; x < g.size(); x++) if (g.get(x).pri != 0) open++; p.big = (p.big.isEmpty() ? "" : p.big + "  ") + (col ? "▸ " + (g.size() - 1) + " alt öğe" : "▾ alt öğeleri gizle"); }
                                       List<Row> dst = p.pri == 0 ? dn : out;
                                       if (p.pri == 0) dc++;
                                       if (cnt >= 40) continue;
