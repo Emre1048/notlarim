@@ -3916,7 +3916,7 @@ jobs:
                   switch (r.mode) {
                       case "gorev": ok = addTask(c, r.text); break;
                       case "gunluk": ok = addJournal(c, r.text); if (ok) lastMsg = "Günlük'e eklendi"; break;
-                      case "defter": ok = r.page != null ? addDefterPage(c, r.page, r.text, idx) : addDefter(c, r.text); if (ok && lastMsg == null) lastMsg = "Defter'e eklendi (bugün)"; break;
+                      case "defter": { String pg = r.page; if (pg == null && (r.text.contains(" :: ") || Pattern.compile("(?i)(^|\\s)#card\\b").matcher(r.text).find())) pg = "Kartlar"; String tx = r.text; if ("Kartlar".equals(pg) && r.page == null && !Pattern.compile("(?i)(^|\\s)#card\\b").matcher(tx).find()) tx = tx.trim() + " #card"; ok = pg != null ? addDefterPage(c, pg, tx, idx) : addDefter(c, r.text); if (ok && "Kartlar".equals(pg) && r.page == null) lastMsg = "Kart eklendi (Defter › Kartlar)"; } if (ok && lastMsg == null) lastMsg = "Defter'e eklendi (bugün)"; break;
                       default:
                           if (r.title != null) ok = addToTitled(c, (r.text.startsWith("@") ? r.text.substring(1) : r.text));
                           else { ok = addNote(c, r.text); if (ok && lastMsg == null) lastMsg = "Pano'ya eklendi"; }
