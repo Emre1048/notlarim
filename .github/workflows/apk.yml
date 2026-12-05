@@ -124,6 +124,10 @@ jobs:
                 <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
                 <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_mandala_info" />
               </receiver>
+              <receiver android:name=".KalanWidget" android:exported="false" android:label="Notlarım: Kalanlar">
+                <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
+                <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_kalan_info" />
+              </receiver>
               <service android:name=".ListService" android:exported="false" android:permission="android.permission.BIND_REMOTEVIEWS" />
               <receiver android:name=".QuickWidget" android:exported="false" android:label="Notlarım: Hızlı ekle">
                 <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
@@ -1351,8 +1355,13 @@ jobs:
                   @Override public int getCount() { return rows.size(); }
                   @Override public RemoteViews getLoadingView() { return null; }
                   @Override public int getViewTypeCount() { return 6; }
-                  @Override public long getItemId(int p) { return p; }
-                  @Override public boolean hasStableIds() { return false; }
+                  @Override public long getItemId(int p) {
+                      if (p >= rows.size()) return p;
+                      Row r = rows.get(p);
+                      long h = java.util.Objects.hash(kind, r.head, r.title, r.snip, r.tid, r.path, r.big, r.col, r.pri, r.lvl, sc, dark, compact, q);
+                      return (h << 12) ^ p;
+                  }
+                  @Override public boolean hasStableIds() { return true; }
 
                   @Override
                   public void onDataSetChanged() {
@@ -1403,6 +1412,10 @@ jobs:
                           } else if (kind.equals("counters")) {
                               for (Store.Counter k : Store.counters(c)) {
                                   Row r = new Row(); r.title = (k.pin ? "📌 " : "") + k.title; r.big = k.big; r.snip = k.sub; r.tab = "gorevler"; out.add(r);
+                              }
+                          } else if (kind.equals("kalan")) {
+                              for (String[] z : Store.zen9(c)) if (!z[2].equals("1")) {
+                                  Row r = new Row(); r.title = z[1]; r.tid = z[0]; r.pri = 4; r.big = ""; r.tab = "mandala"; out.add(r);
                               }
                           } else if (kind.equals("mandala")) {
                               for (String[] z : Store.zen9(c)) {
@@ -1514,7 +1527,7 @@ jobs:
                           if (r.ckey != null) { v.setViewPadding(R.id.k_proj, Math.round(14 * pdd), Math.round(6 * pdd), Math.round(14 * pdd), Math.round(6 * pdd)); v.setTextViewTextSize(R.id.k_proj, TypedValue.COMPLEX_UNIT_SP, 15 * sc); }
                           if (r.ckey != null) v.setOnClickFillInIntent(R.id.k_proj, new Intent().putExtra("op", "pcol").putExtra("key", r.ckey));
                           v.setOnClickFillInIntent(R.id.k_body, new Intent().putExtra("path", r.path).putExtra("tab", "pano").putExtra("direct", true));
-                      } else if (kind.equals("mandala")) {
+                      } else if (kind.equals("mandala") || kind.equals("kalan")) {
                           v = new RemoteViews(c.getPackageName(), R.layout.w_task);
                           boolean dn = r.pri == 0;
                           SpannableString ms = new SpannableString(r.title == null ? "" : r.title);
@@ -1619,6 +1632,8 @@ jobs:
           import java.nio.file.Files;
 
           public class MainActivity extends Activity {
+              /** Uygulama dosyada gerçekten bir şey değiştirdi mi? Değişmediyse widget'lar boşuna yenilenmez. */
+              static volatile boolean dirty = true;
               private WebView web;
               private ValueCallback<Uri[]> fileCb;
               private String pendingOpen;
@@ -1735,8 +1750,8 @@ jobs:
               }
 
               @Override
-              protected void onPause() { super.onPause(); if (web != null) web.evaluateJavascript("window.dispatchEvent(new Event('androidpause'))", null); Store.updateAll(this); Reminders.scheduleAsync(this);
-                  final android.content.Context ac = getApplicationContext(); new android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(() -> Store.updateAll(ac), 2500); }
+              protected void onPause() { super.onPause(); if (web != null) web.evaluateJavascript("window.dispatchEvent(new Event('androidpause'))", null); Reminders.scheduleAsync(this);
+                  final android.content.Context ac = getApplicationContext(); new android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(() -> { if (dirty) { dirty = false; Store.updateAll(ac); } }, 2500); }
 
               @Override
               protected void onResume() { super.onResume(); Reminders.scheduleAsync(this); TgBot.pollAsync(this); if (web != null) web.evaluateJavascript("window.dispatchEvent(new Event('androidresume'))", null); }
@@ -1772,7 +1787,7 @@ jobs:
                   @JavascriptInterface public void openUrl(String url) {
                       try { startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); } catch (Exception e) { }
                   }
-                  @JavascriptInterface public void reschedule() { Reminders.scheduleAsync(MainActivity.this); Store.updateAll(MainActivity.this); }
+                  @JavascriptInterface public void reschedule() { Reminders.scheduleAsync(MainActivity.this); if (dirty) { dirty = false; Store.updateAll(MainActivity.this); } }
                   @JavascriptInterface public String home() { return root().getAbsolutePath(); }
                   @JavascriptInterface public void setRoot(String p) { getSharedPreferences("n", MODE_PRIVATE).edit().putString("root", resolve(p).getAbsolutePath()).apply(); }
                   @JavascriptInterface public boolean hasAccess() {
@@ -1798,6 +1813,8 @@ jobs:
                   private long write(String p, byte[] data) {
                       try {
                           File f = resolve(p);
+                          if (f.isFile() && f.length() == data.length) { try { if (java.util.Arrays.equals(Files.readAllBytes(f.toPath()), data)) return f.lastModified(); } catch (Exception x) { } }
+                          dirty = true;
                           File d = f.getParentFile();
                           if (d != null && !d.exists()) d.mkdirs();
                           File tmp = new File(d, "." + f.getName() + ".tmp");
@@ -1810,7 +1827,7 @@ jobs:
                   @JavascriptInterface public double writeText(String p, String t) { return write(p, t.getBytes(StandardCharsets.UTF_8)); }
                   @JavascriptInterface public double writeBase64(String p, String b64) { return write(p, Base64.decode(b64, Base64.DEFAULT)); }
                   @JavascriptInterface public boolean mkdirs(String p) { File f = resolve(p); return f.isDirectory() || f.mkdirs(); }
-                  @JavascriptInterface public boolean remove(String p) { return del(resolve(p)); }
+                  @JavascriptInterface public boolean remove(String p) { dirty = true; return del(resolve(p)); }
                   private boolean del(File f) { File[] c = f.listFiles(); if (c != null) for (File x : c) del(x); return f.delete(); }
                   @JavascriptInterface public String stat(String p) {
                       File f = resolve(p);
@@ -1862,21 +1879,48 @@ jobs:
           cat > "app/src/main/java/com/emre/notlarim/MandalaWidget.java" <<'EOF_NOTLARIM'
           package com.emre.notlarim;
 
+          import android.app.PendingIntent;
           import android.appwidget.AppWidgetManager;
           import android.appwidget.AppWidgetProvider;
           import android.content.Context;
           import android.content.Intent;
           import android.net.Uri;
           import android.widget.RemoteViews;
+          import android.widget.Toast;
 
-          /** Ana ekranda Mandala: hedef blokları ve maddeleri, dokununca bugün için işaretlenir. */
+          /** Ana ekranda Mandala: Zen'in 9 karesi, dokununca bugün için işaretlenir. */
           public class MandalaWidget extends AppWidgetProvider {
-              static final String REF = "com.emre.notlarim.MREF";
+              static final String REF = "com.emre.notlarim.MREF", TICK = "com.emre.notlarim.MTICK";
+
+              String kind() { return "mandala"; }
+              int base() { return 7000; }
 
               @Override
               public void onReceive(Context c, Intent i) {
+                  if (TICK.equals(i.getAction())) {
+                      final PendingResult pr = goAsync();
+                      final Context a = c.getApplicationContext();
+                      final String tid = i.getStringExtra("tid");
+                      new Thread(() -> {
+                          try {
+                              final String r = Store.mtick(a, tid);
+                              if (r != null) new android.os.Handler(android.os.Looper.getMainLooper()).post(() -> Toast.makeText(a, r, Toast.LENGTH_SHORT).show());
+                              Store.updateAll(a);
+                          } catch (Throwable t) { } finally { pr.finish(); }
+                      }).start();
+                      return;
+                  }
                   super.onReceive(c, i);
                   if (REF.equals(i.getAction())) Store.updateAll(c);
+              }
+
+              static PendingIntent tickTemplate(Context c, Class<?> k, int code) {
+                  Intent i = new Intent(c, k).setAction(TICK);
+                  return PendingIntent.getBroadcast(c, code, i, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_MUTABLE);
+              }
+
+              void head(Context c, RemoteViews v, int done, int all) {
+                  v.setTextViewText(R.id.m_count, all == 0 ? "" : "Bugün " + done + "/" + all);
               }
 
               @Override
@@ -1885,18 +1929,35 @@ jobs:
                   try { for (String[] z : Store.zen9(c)) { all++; if (z[2].equals("1")) done++; } } catch (Throwable e) {}
                   for (int id : ids) {
                       RemoteViews v = new RemoteViews(c.getPackageName(), R.layout.widget_mandala);
-                      v.setTextViewText(R.id.m_count, all == 0 ? "" : "Bugün " + done + "/" + all);
+                      head(c, v, done, all);
                       v.setProgressBar(R.id.m_bar, Math.max(1, all), done, false);
-                      v.setOnClickPendingIntent(R.id.m_head, W.app(c, "mandala", 91));
-                      v.setOnClickPendingIntent(R.id.m_ref, W.bc(c, MandalaWidget.class, REF, 92, null));
-                      Intent si = new Intent(c, ListService.class).putExtra("kind", "mandala").putExtra("wid", id);
-                      si.setData(Uri.parse("notlarim://mandala/" + id));
+                      v.setOnClickPendingIntent(R.id.m_head, W.app(c, "mandala", base() + 91));
+                      v.setOnClickPendingIntent(R.id.m_ref, W.bc(c, getClass(), REF, base() + 92, null));
+                      Intent si = new Intent(c, ListService.class).putExtra("kind", kind()).putExtra("wid", id);
+                      si.setData(Uri.parse("notlarim://" + kind() + "/" + id));
                       v.setRemoteAdapter(R.id.m_list, si);
                       v.setEmptyView(R.id.m_list, R.id.m_empty);
-                      v.setPendingIntentTemplate(R.id.m_list, W.template(c, 7000 + id));
+                      v.setPendingIntentTemplate(R.id.m_list, tickTemplate(c, getClass(), base() + id));
                       m.updateAppWidget(id, v);
                   }
                   m.notifyAppWidgetViewDataChanged(ids, R.id.m_list);
+              }
+          }
+          EOF_NOTLARIM
+          cat > "app/src/main/java/com/emre/notlarim/KalanWidget.java" <<'EOF_NOTLARIM'
+          package com.emre.notlarim;
+
+          import android.content.Context;
+          import android.widget.RemoteViews;
+
+          /** Mandala "Kalanlar": sadece bugün yapılmamış Zen maddeleri; dokununca işaretlenir ve listeden kalkar. */
+          public class KalanWidget extends MandalaWidget {
+              @Override String kind() { return "kalan"; }
+              @Override int base() { return 8000; }
+              @Override void head(Context c, RemoteViews v, int done, int all) {
+                  v.setTextViewText(R.id.m_title, "Kalanlar");
+                  v.setTextViewText(R.id.m_count, all == 0 ? "" : (all - done) == 0 ? "hepsi tamam" : (all - done) + " kaldı");
+                  v.setTextViewText(R.id.m_empty, all == 0 ? "Mandala hedeflerini uygulamada ekleyince burada görünür." : "🎉 Bugün hepsi tamam");
               }
           }
           EOF_NOTLARIM
@@ -3901,14 +3962,23 @@ jobs:
                   Hit h = new Hit(); h.path = f.getAbsolutePath(); h.tab = d[1]; h.app = d[2]; h.mt = f.lastModified(); h.title = title; h.snip = snip; return h;
               }
 
+              static final android.os.Handler UH = new android.os.Handler(android.os.Looper.getMainLooper());
+              static Runnable upR;
+              /** Widget'ları yeniler; art arda gelen çağrıları tek yenilemede birleştirir (göz kırpmayı önler). */
               static void updateAll(Context c) {
+                  final Context a = c.getApplicationContext();
+                  synchronized (Store.class) {
+                      if (upR != null) UH.removeCallbacks(upR);
+                      upR = () -> { synchronized (Store.class) { upR = null; } try { updateNow(a); } catch (Throwable t) { } };
+                      UH.postDelayed(upR, 400);
+                  }
+              }
+              static void updateNow(Context c) {
                   AppWidgetManager m = AppWidgetManager.getInstance(c);
-                  for (Class<?> k : new Class<?>[]{TodayWidget.class, SearchWidget.class, CardWidget.class, CounterWidget.class, MandalaWidget.class, PanoWidget.class}) {
+                  for (Class<?> k : new Class<?>[]{TodayWidget.class, SearchWidget.class, CardWidget.class, CounterWidget.class, MandalaWidget.class, KalanWidget.class, PanoWidget.class}) {
                       int[] ids = m.getAppWidgetIds(new ComponentName(c, k));
                       if (ids.length == 0) continue;
-                      Intent i = new Intent(c, k).setAction(AppWidgetManager.ACTION_APPWIDGET_UPDATE).putExtra(AppWidgetManager.EXTRA_APPWIDGET_IDS, ids);
-                      c.sendBroadcast(i);
-                      if (k == TodayWidget.class) m.notifyAppWidgetViewDataChanged(ids, R.id.t_list); else if (k == SearchWidget.class) m.notifyAppWidgetViewDataChanged(ids, R.id.s_list); else if (k == CounterWidget.class) m.notifyAppWidgetViewDataChanged(ids, R.id.c_list); else if (k == MandalaWidget.class) m.notifyAppWidgetViewDataChanged(ids, R.id.m_list); else if (k == PanoWidget.class) m.notifyAppWidgetViewDataChanged(ids, R.id.pw_list);
+                      c.sendBroadcast(new Intent(c, k).setAction(AppWidgetManager.ACTION_APPWIDGET_UPDATE).putExtra(AppWidgetManager.EXTRA_APPWIDGET_IDS, ids));
                   }
               }
           }
@@ -4552,7 +4622,7 @@ jobs:
               <LinearLayout android:id="@+id/m_head" android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal" android:gravity="center_vertical"
                   android:paddingStart="14dp" android:paddingEnd="6dp" android:paddingTop="10dp" android:paddingBottom="4dp">
                 <ImageView android:layout_width="26dp" android:layout_height="26dp" android:src="@drawable/m_logo" android:contentDescription="Mandala"/>
-                <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginStart="12dp"
+                <TextView android:id="@+id/m_title" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginStart="12dp"
                     android:text="Mandala" android:textColor="#16A3B8" android:textSize="19sp" android:textStyle="bold"/>
                 <TextView android:id="@+id/m_count" android:layout_width="0dp" android:layout_weight="1" android:layout_height="wrap_content" android:layout_marginStart="10dp"
                     android:textColor="#808080" android:textSize="14sp" android:maxLines="1"/>
@@ -4659,6 +4729,7 @@ jobs:
             <string name="w_cards">Defter kartlarını çalış</string>
             <string name="w_pano">Pano notların: etikete, sabitlenene ya da tek nota göre; kutucukları işaretle</string>
             <string name="w_mandala">Mandala hedeflerin: bugün yaptıklarını işaretle</string>
+            <string name="w_kalan">Bugün kalan Mandala maddeleri: yaptıkça listeden kalkar</string>
             <string name="w_counters">Doğum günü, yıldönümü ve geri sayım sayaçları</string>
             <string name="w_smartadd">Akıllı ekle: yazdığın şeyi doğru yere koyar</string>
             <string name="w_smartsearch">Akıllı ara: yazdıkça tüm notlarda sonuç</string>
@@ -4714,6 +4785,11 @@ jobs:
           <appwidget-provider xmlns:android="http://schemas.android.com/apk/res/android" android:minWidth="250dp" android:minHeight="110dp"
               android:targetCellWidth="4" android:targetCellHeight="3" android:resizeMode="horizontal|vertical" android:widgetCategory="home_screen"
               android:initialLayout="@layout/widget_mandala" android:updatePeriodMillis="1800000" android:description="@string/w_mandala"/>
+          EOF_NOTLARIM
+          cat > "app/src/main/res/xml/widget_kalan_info.xml" <<'EOF_NOTLARIM'
+          <appwidget-provider xmlns:android="http://schemas.android.com/apk/res/android" android:minWidth="180dp" android:minHeight="110dp"
+              android:targetCellWidth="3" android:targetCellHeight="3" android:resizeMode="horizontal|vertical" android:widgetCategory="home_screen"
+              android:initialLayout="@layout/widget_mandala" android:updatePeriodMillis="1800000" android:description="@string/w_kalan"/>
           EOF_NOTLARIM
           cat > "app/src/main/res/xml/widget_pano_info.xml" <<'EOF_NOTLARIM'
           <appwidget-provider xmlns:android="http://schemas.android.com/apk/res/android" android:minWidth="250dp" android:minHeight="110dp"
