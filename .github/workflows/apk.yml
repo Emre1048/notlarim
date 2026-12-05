@@ -1418,7 +1418,7 @@ jobs:
                                   Row r = new Row(); r.title = z[1]; r.tid = z[0]; r.pri = 4; r.big = ""; r.tab = "mandala"; out.add(r);
                               }
                           } else if (kind.equals("mandala")) {
-                              for (String[] z : Store.zen9(c)) {
+                              for (String[] z : Store.zen9(c)) if (!z[2].equals("1")) {
                                   Row r = new Row(); r.title = z[1]; r.tid = z[0]; r.pri = z[2].equals("1") ? 0 : 4; r.big = ""; r.tab = "mandala"; out.add(r);
                               }
                           } else if (kind.equals("today")) {
@@ -1921,6 +1921,7 @@ jobs:
 
               void head(Context c, RemoteViews v, int done, int all) {
                   v.setTextViewText(R.id.m_count, all == 0 ? "" : "Bugün " + done + "/" + all);
+                  v.setTextViewText(R.id.m_empty, all == 0 ? "Mandala hedeflerini uygulamada ekleyince burada görünür." : "🎉 Bugün hepsi tamam");
               }
 
               @Override
