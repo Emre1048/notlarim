@@ -3767,7 +3767,8 @@ jobs:
                   if (!on(c)) return;
                   int min = Math.max(1, P(c).getInt("every", 2));
                   long next = System.currentTimeMillis() + min * 60000L;
-                  long pd = pingDue(c); if (pd > 0) next = Math.min(next, Math.max(pd, System.currentTimeMillis() + 30000L));
+                  long pd = pingDue(c); boolean exact = false;
+                  if (pd > 0 && pd <= next) { next = Math.max(pd, System.currentTimeMillis() + 30000L); exact = true; }
                   // sessiz saatler: bu aralıkta Telegram'a bakılmaz, bitince ilk bakış yapılır
                   SharedPreferences s = P(c);
                   if (s.getBoolean("q_on", false)) {
@@ -3781,7 +3782,9 @@ jobs:
                       }
                   }
                   P(c).edit().putLong("next", next).apply();
-                  am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, next, p);
+                  // hatırlatma saati: tam zamanında (Doze'da da) uyansın; düz bakışlar pil için esnek kalsın
+                  if (exact && (android.os.Build.VERSION.SDK_INT < 31 || am.canScheduleExactAlarms())) am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, next, p);
+                  else am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, next, p);
               }
 
               static boolean inQuiet(int h, int from, int to) { return from == to ? false : from < to ? (h >= from && h < to) : (h >= from || h < to); }
@@ -3816,11 +3819,17 @@ jobs:
               }
 
               /* ---------- belli aralıkla hatırlatma mesajı: bildirimde hep cevaplanabilir bir mesaj dursun ---------- */
+              /** Sabit saat dilimleri (30 dk → :00 ve :30). Kaçırılan dilim hemen gönderilir. */
               static long pingDue(Context c) {
                   SharedPreferences p = P(c); int every = p.getInt("ping", 0);
                   if (every <= 0 || !on(c)) return 0;
-                  long base = p.getBoolean("ping_reset", true) ? Math.max(p.getLong("ping_last", 0), p.getLong("sent_last", 0)) : p.getLong("ping_last", 0);
-                  return base == 0 ? System.currentTimeMillis() : base + every * 60000L;
+                  java.util.Calendar k = java.util.Calendar.getInstance();
+                  k.set(java.util.Calendar.HOUR_OF_DAY, 0); k.set(java.util.Calendar.MINUTE, 0); k.set(java.util.Calendar.SECOND, 0); k.set(java.util.Calendar.MILLISECOND, 0);
+                  long mid = k.getTimeInMillis(), now = System.currentTimeMillis(), step = every * 60000L;
+                  long slot = mid + ((now - mid) / step) * step;
+                  long due = p.getLong("ping_last", 0) < slot ? slot : slot + step;
+                  if (due <= now) due = Math.max(due, p.getLong("ping_try", 0) + 5 * 60000L);   // gönderilemediyse 5 dk sonra yeniden dene
+                  return due;
               }
               static synchronized void pingIfDue(Context c) { pingIfDue(c, false); }
               static synchronized void pingIfDue(Context c, boolean force) {
@@ -3833,20 +3842,23 @@ jobs:
                           if (inQuiet(h, p.getInt("q_from", 23), p.getInt("q_to", 7))) return;
                       }
                   }
+                  p.edit().putLong("ping_try", System.currentTimeMillis()).apply();
                   long chat = p.getLong("chat", 0), old = p.getLong("ping_mid", 0);
                   String t = new java.text.SimpleDateFormat("HH:mm", new java.util.Locale("tr")).format(new java.util.Date());
                   StringBuilder sb = new StringBuilder("✍️ Not almak için bu mesaja cevap yaz (" + t + ")");
+                  String hl = habitList(c);
+                  if (!hl.isEmpty()) sb.append("\n\n").append(hl);
                   try {
                       List<Store.Task> ts = Store.tasks(c, "");
                       if (ts != null && !ts.isEmpty()) {
-                          sb.append("\n\nBugün ").append(ts.size()).append(" görev:");
+                          sb.append("\n\n📋 Bugün ").append(ts.size()).append(" görev:");
                           for (int i = 0; i < ts.size() && i < 4; i++) { Store.Task k = ts.get(i); sb.append("\n• ").append(k.time != null && !k.time.isEmpty() ? k.time + " " : "").append(k.title); }
                           if (ts.size() > 4) sb.append("\n…");
                       }
                   } catch (Throwable e) { }
                   long id = sendId(c, chat, sb.toString(), 0);
                   if (id == 0) return;
-                  p.edit().putLong("ping_last", System.currentTimeMillis()).putLong("ping_mid", id).apply();
+                  p.edit().putLong("ping_last", System.currentTimeMillis()).putLong("ping_prev", old).putLong("ping_mid", id).apply();
                   // bir önceki hatırlatmayı sil: sohbet dolmasın, bildirimde tek mesaj kalsın
                   if (old > 0 && p.getBoolean("ping_del", true)) {
                       try { http(api(c, "deleteMessage"), new JSONObject().put("chat_id", chat).put("message_id", old).toString()); } catch (Exception e) { }
@@ -3901,6 +3913,57 @@ jobs:
                   } catch (Exception e) { return "{}"; }
               }
 
+              /* ---------- Mandala alışkanlıkları: mesajla işaretle ---------- */
+              /** Kalan (bugün yapılmamış) maddeler; numaralar Hedefler.md sırasına göre sabittir. */
+              static String habitList(Context c) {
+                  try {
+                      List<Store.MBlock> bs = Store.mandala(c);
+                      int no = 0, all = 0; StringBuilder r = new StringBuilder();
+                      for (Store.MBlock b : bs) for (Store.MItem it : b.items) { no++; all++; if (it.n == 0) r.append("\n").append(no).append(". ").append(it.t.replace("\n", " ")); }
+                      if (all == 0) return "";
+                      if (r.length() == 0) return "🎯 Bugünün tüm alışkanlıkları tamam 🎉";
+                      return "🎯 Kalan alışkanlıklar — yaptıklarını numarasıyla yaz (ör. 1 3):" + r;
+                  } catch (Throwable e) { return ""; }
+              }
+              static final String[] NUMW = {"sıfır", "bir", "iki", "üç", "dört", "beş", "altı", "yedi", "sekiz", "dokuz", "on"};
+              /** "yaptım 2 5", "yaptım spor ve okuma", ya da hatırlatmaya cevap olarak sadece "1 3" → işaretler. Alışkanlık komutu değilse null. */
+              static String habitCmd(Context c, String raw, boolean toPing) {
+                  java.util.Locale TR = new java.util.Locale("tr");
+                  String t = raw.trim().toLowerCase(TR);
+                  if (t.matches("^/?(kalan|kalanlar|alışkanlık|alışkanlıklar|aliskanlik|mandala)[.!?]*$")) { String hl = habitList(c); return hl.isEmpty() ? "Mandala'da henüz alışkanlık yok." : hl; }
+                  String rest = null;
+                  java.util.regex.Matcher pm = java.util.regex.Pattern.compile("^(?:/yaptim|/m|yaptım|yaptim|yapıldı|yapildi|bitti|tamamladım|✓|✔|✅)\\s*[:\\-]?\\s*(.*)$", java.util.regex.Pattern.DOTALL).matcher(t);
+                  if (pm.matches()) rest = pm.group(1).trim();
+                  String nw = t; for (int i = 0; i < NUMW.length; i++) nw = nw.replaceAll("(?<![\\p{L}])" + NUMW[i] + "(?![\\p{L}])", String.valueOf(i));
+                  if (rest == null && toPing && nw.matches("^[\\d\\s,;.+/&-]+(?:\\s*ve\\s*[\\d\\s,;.+/&-]+)*$") && nw.matches(".*\\d.*")) rest = t;
+                  if (rest == null) return null;
+                  List<Store.MBlock> bs = Store.mandala(c);
+                  List<Store.MItem> flat = new ArrayList<>(); for (Store.MBlock b : bs) flat.addAll(b.items);
+                  if (flat.isEmpty()) return "Mandala'da henüz alışkanlık yok.";
+                  java.util.LinkedHashSet<Store.MItem> pick = new java.util.LinkedHashSet<>(); List<String> miss = new ArrayList<>();
+                  String[] parts = rest.split("\\s*(?:,|;|\\+|&|/|\\bve\\b|\\n)\\s*");
+                  for (String part : parts) {
+                      part = part.trim().replaceAll("[.!]+$", ""); if (part.isEmpty()) continue;
+                      String pw = part; for (int i = 0; i < NUMW.length; i++) pw = pw.replaceAll("(?<![\\p{L}])" + NUMW[i] + "(?![\\p{L}])", String.valueOf(i));
+                      if (pw.matches("[\\d\\s.-]+")) part = pw;
+                      if (part.matches("[\\d\\s.-]+")) { for (String d : part.split("[\\s.-]+")) { if (d.isEmpty()) continue; int x = Integer.parseInt(d); if (x >= 1 && x <= flat.size()) pick.add(flat.get(x - 1)); else miss.add(d); } continue; }
+                      Store.MItem best = null;
+                      for (Store.MItem it : flat) { String nm = it.t.toLowerCase(TR); if (nm.equals(part)) { best = it; break; } if (best == null && part.length() >= 3 && (nm.contains(part) || part.contains(nm))) best = it; }
+                      if (best == null) for (Store.MItem it : flat) { for (String w : part.split("\\s+")) if (w.length() >= 4 && it.t.toLowerCase(TR).contains(w.substring(0, Math.min(w.length(), 5)))) { best = it; break; } if (best != null) break; }
+                      if (best != null) pick.add(best); else miss.add(part);
+                  }
+                  if (pick.isEmpty()) { String hl = habitList(c); return "🤔 Hangi alışkanlık olduğunu anlayamadım" + (miss.isEmpty() ? "" : " (" + String.join(", ", miss) + ")") + ". Numarasıyla yaz, ör. yaptım 2 5" + (hl.isEmpty() ? "" : "\n\n" + hl); }
+                  List<String> done = new ArrayList<>(), already = new ArrayList<>();
+                  for (Store.MItem it : pick) { if (it.n > 0) { already.add(it.t); continue; } String r = Store.mtick(c, it.id); if (r != null && r.startsWith("✓")) done.add(it.t); else miss.add(it.t + " (kaydedilemedi)"); }
+                  StringBuilder sb = new StringBuilder();
+                  if (!done.isEmpty()) sb.append("✓ Mandala: ").append(String.join(", ", done));
+                  if (!already.isEmpty()) sb.append(sb.length() > 0 ? "\n" : "").append("Zaten yapılmıştı: ").append(String.join(", ", already));
+                  if (!miss.isEmpty()) sb.append(sb.length() > 0 ? "\n" : "").append("Bulunamadı: ").append(String.join(", ", miss));
+                  String hl = habitList(c); if (!hl.isEmpty()) sb.append("\n\n").append(hl);
+                  if (!done.isEmpty()) Store.updateAll(c);
+                  return sb.toString();
+              }
+
               /* ---------- mesajları al ---------- */
               static synchronized void poll(Context c) throws Exception {
                   if (!on(c)) return;
@@ -3917,7 +3980,11 @@ jobs:
                       String t = m.optString("text", m.optString("caption", "")).trim();
                       long mid = m.optLong("message_id");
                       if (t.isEmpty()) { send(c, chat, "Şimdilik sadece yazı ekleyebiliyorum.", mid); continue; }
-                      if (t.equals("/start") || t.equals("/yardim") || t.equals("/help")) { send(c, chat, "Yaz → Notlarım'a eklerim.\n@başlık … → o nota\n?kelime → ara", mid); continue; }
+                      if (t.equals("/start") || t.equals("/yardim") || t.equals("/help")) { send(c, chat, "Yaz → Notlarım'a eklerim.\n@başlık … → o nota\n?kelime → ara\nyaptım 2 5 → Mandala'da işaretle\nkalan → kalan alışkanlıklar", mid); continue; }
+                      JSONObject rt = m.optJSONObject("reply_to_message"); long rto = rt == null ? 0 : rt.optLong("message_id");
+                      boolean toPing = rto > 0 && (rto == p.getLong("ping_mid", 0) || rto == p.getLong("ping_prev", 0));
+                      String hb = null; try { hb = habitCmd(c, t, toPing); } catch (Throwable e) { hb = null; }
+                      if (hb != null) { send(c, chat, hb, mid); continue; }
                       java.util.regex.Matcher q = java.util.regex.Pattern.compile("^(?:\\?|/ara\\s+|ara:\\s*)(.+)$", java.util.regex.Pattern.DOTALL).matcher(t);
                       if (q.find()) { send(c, chat, search(c, q.group(1).trim()), mid); continue; }
                       if (t.startsWith("/")) t = t.replaceFirst("^/(\\S+)\\s*", "$1: ");   // /gorev xxx → "gorev: xxx"
