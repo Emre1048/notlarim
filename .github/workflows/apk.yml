@@ -1386,7 +1386,7 @@ jobs:
                   final Context c; final String kind; final int wid;
                   List<Row> rows = new ArrayList<>(); String q = ""; float sc = 1f; boolean dark = false, compact = false;
 
-                  static String pj(Store.Task t) { return t.file == null ? "" : t.file.replaceAll("\\.md$", ""); }
+                  static String pj(Store.Task t) { return t.proj != null ? t.proj : t.file == null ? "" : t.file.replaceAll("\\.md$", ""); }
                   static int dgroupOrd(Store.Task t, String td) { if (t.date.equals("9999")) return Integer.MAX_VALUE; if (t.over) return 0; return Integer.parseInt(t.date.replace("-", "")) - 20000000; }
                   static String dgroup(Store.Task t, String td) { if (t.date.equals("9999")) return "Tarihsiz"; if (t.over) return "Gecikmiş"; if (t.date.equals(td)) return "Bugün"; if (t.date.equals(Store.day(1))) return "Yarın"; String[] d = Store.dueLabel(t.date, null); return d != null ? d[0] : t.date; }
 
@@ -3404,6 +3404,11 @@ jobs:
               /** Widget'tan görev tikleme. Tekrarlıysa bir sonraki tarihe atar. */
               static String tick(Context c, String file, String id, String line) {
                   if (file == null) return null;
+                  if (file.startsWith("Pano/")) {
+                      File pf = new File(root(c), file); String[] PL = read(pf).split("\n", -1);
+                      for (int i = 0; i < PL.length; i++) if (line != null && PL[i].equals(line) && PL[i].matches("^\\s*[-*+] \\[ \\] .*")) { PL[i] = PL[i].replaceFirst("\\[ \\]", "[x]"); return write(pf, String.join("\n", PL)) ? "Tamamlandı ✓" : "Kaydedilemedi"; }
+                      return "Görev bulunamadı (değişmiş olabilir)";
+                  }
                   File f = new File(new File(root(c), "Görevler"), file);
                   String cur = read(f);
                   if (cur.isEmpty()) return "Görev bulunamadı";
@@ -3966,7 +3971,7 @@ jobs:
               }
 
               /* ---------- bugün ---------- */
-              static class Task { String date, time, title, file, id, raw; boolean over, rec; int pri = 4, subDone, subAll; }
+              static class Task { String date, time, title, file, id, raw, proj; boolean over, rec; int pri = 4, subDone, subAll; }
 
               static List<Task> todayTasks(Context c) { return tasks(c, ""); }
 
@@ -3979,7 +3984,7 @@ jobs:
               static List<Task> tasks(Context c, String src) {
                   List<Task> out = new ArrayList<>();
                   File[] fs = new File(root(c), "Görevler").listFiles();
-                  if (fs == null) return out;
+                  if (fs == null) fs = new File[0];
                   if (src == null) src = "";
                   String td = today();
                   Pattern dp = Pattern.compile("📅\\s*(\\d{4}-\\d{2}-\\d{2})"), tp = Pattern.compile("⏰\\s*(\\d{1,2}:\\d{2})");
@@ -4006,6 +4011,28 @@ jobs:
                               if (dj <= ind) break;
                               if (dj == ind + 1) { k.subAll++; if (LL[j].matches("^\\s*[-*] \\[[xX]\\] .*")) k.subDone++; }
                           }
+                          out.add(k);
+                      }
+                  }
+                  /* Pano #görev notları: maddeler; p1–p4 öncelik, 📅 tarih, ⏰ saat */
+                  File[] pf = new File(root(c), "Pano").listFiles();
+                  if (pf != null && (src.isEmpty() || src.equals("*") || src.startsWith("Pano/"))) for (File f : pf) {
+                      if (!f.isFile() || !f.getName().endsWith(".md")) continue;
+                      if (src.startsWith("Pano/") && !("Pano/" + f.getName()).equals(src + (src.endsWith(".md") ? "" : ".md"))) continue;
+                      String raw = read(f); int fe = raw.startsWith("---\n") ? raw.indexOf("\n---", 4) : -1; String fmp = fe > 0 ? raw.substring(0, fe) : "";
+                      if (!(Pattern.compile("(?m)^tags:.*\"(görev|gorev)\"").matcher(fmp).find() || Pattern.compile("(?iu)(^|\\s)#(görev|gorev)(\\s|$)").matcher(raw).find())) continue;
+                      String ft = fmTitle(raw); String nt = (ft != null && !ft.isEmpty() ? ft : f.getName().replaceAll("\\.md$", "")).replaceAll("(?iu)\\s*#(görev|gorev)\\b", "").trim();
+                      String[] LL = stripFm(raw).split("\n");
+                      for (int li = 0; li < LL.length; li++) {
+                          String l = LL[li];
+                          if (!l.matches("^\\s*[-*+] \\[ \\] .*")) continue;
+                          Matcher dm = dp.matcher(l); String d = dm.find() ? dm.group(1) : null;
+                          if (src.isEmpty() && (d == null || d.compareTo(td) > 0)) continue;
+                          Task k = new Task(); k.date = d == null ? "9999" : d; k.over = d != null && d.compareTo(td) < 0; k.file = "Pano/" + f.getName(); k.proj = nt.isEmpty() ? "Pano" : nt;
+                          Matcher tm = tp.matcher(l); k.time = tm.find() ? tm.group(1) : null;
+                          Matcher pm = Pattern.compile("(?i)(^|\\s)p([1-4])(?![\\p{L}\\p{N}])").matcher(l); k.pri = pm.find() ? Integer.parseInt(pm.group(2)) : 4;
+                          k.title = cleanTask(l.replaceAll("<!--[^>]*?-->", "").replaceFirst("^\\s*[-*+] \\[.\\] ", "- [ ] ")).replaceAll("(?i)(^|\\s)p[1-4](?![\\p{L}\\p{N}])", " ").replaceAll("(?iu)(^|\\s)#(görev|gorev)\\b", " ").replaceAll("\\s+", " ").trim();
+                          k.raw = l; k.rec = l.contains("🔁") || l.contains("↻");
                           out.add(k);
                       }
                   }
