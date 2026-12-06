@@ -353,6 +353,8 @@ jobs:
               static int to(Context c) { return sp(c).getInt("cn_to", 23); }
               /** Saat için: soru gittikten kaç saniye sonra cevap ayrı bir bildirim olarak gelsin (0 = kapalı). */
               static int autoSec(Context c) { return sp(c).getInt("cn_auto", 60); }
+              /** Soru ve cevap tek bildirimde (varsayılan): kartlar birbirine karışmaz. */
+              static boolean both(Context c) { return sp(c).getBoolean("cn_both", true); }
               static void scheduleAuto(Context c, Cards.Card k, int nid) {
                   int sec = autoSec(c); if (sec <= 0) return;
                   try {
@@ -413,7 +415,7 @@ jobs:
                   Notification.Builder nb = Build.VERSION.SDK_INT >= 26 ? new Notification.Builder(c, "kartlar") : new Notification.Builder(c);
                   String q = k.front.isEmpty() ? "(boş kart)" : k.front;
                   String body = answer ? q + "\n\n💡 " + (k.back.isEmpty() ? "(cevap yok)" : k.back) : "Cevabı görmek için dokun";
-                  nb.setSmallIcon(android.R.drawable.ic_menu_help).setContentTitle(answer ? "🃏 " + k.page : "🃏 " + q).setContentText(answer ? (k.back.isEmpty() ? q : k.back) : body)
+                  nb.setSmallIcon(android.R.drawable.ic_menu_help).setContentTitle("🃏 " + q).setContentText(answer ? "💡 " + (k.back.isEmpty() ? "(cevap yok)" : k.back) : body)
                           .setStyle(new Notification.BigTextStyle().bigText(body)).setAutoCancel(!answer).setOnlyAlertOnce(true).setSubText(k.page);
                   if (!answer) {
                       nb.setContentIntent(bc(c, ANS, nid * 10, k, nid, 0));
@@ -440,7 +442,10 @@ jobs:
               static void fireNow(Context c) {
                   List<Cards.Card> ks = pickRandom(c, count(c));
                   int i = 0;
-                  for (Cards.Card k : ks) { int nid = 9100 + i++; post(c, k, nid, false); scheduleAuto(c, k, nid); }
+                  NotificationManager nm0 = (NotificationManager) c.getSystemService(Context.NOTIFICATION_SERVICE);
+                  for (int j = 0; j < 10; j++) nm0.cancel(9100 + j);
+                  boolean b = both(c);
+                  for (Cards.Card k : ks) { int nid = 9100 + i++; if (b) post(c, k, nid, true); else { post(c, k, nid, false); scheduleAuto(c, k, nid); } }
               }
 
               static Cards.Card find(Context c, String path, String id) {
@@ -926,7 +931,7 @@ jobs:
                   head(notif, "🔔 KART BİLDİRİMİ");
                   boolean on = CardNotify.on(this);
                   TextView info = new TextView(this);
-                  info.setText(on ? "Seçili desteden rastgele kart soruyor. Bildirime dokun → cevap → Tekrar / İyi / Kolay." : "Kapalı. Açarsan belirlediğin aralıkla bildirimde kart sorulur.");
+                  info.setText(on ? (CardNotify.both(this) ? "Seçili desteden rastgele kart: soru ve cevap aynı bildirimde; altından Tekrar / İyi." : "Seçili desteden rastgele kart soruyor. Bildirime dokun → cevap → Tekrar / İyi / Kolay.") : "Kapalı. Açarsan belirlediğin aralıkla bildirimde kart sorulur.");
                   info.setTextColor(0xFF808080); info.setTextSize(13); info.setPadding(px(4), 0, 0, px(4));
                   notif.addView(info);
                   LinearLayout r0 = row("Durum");
@@ -943,6 +948,10 @@ jobs:
                   int cn = CardNotify.count(this);
                   LinearLayout r2 = row("Her seferinde kaç kart");
                   for (int i : new int[]{1, 2, 3, 4, 5, 7, 10}) { final int n = i; r2.addView(chip(i + " kart", cn == n, v -> { sp.edit().putInt("cn_n", n).apply(); drawNotif(); })); }
+                  boolean bo = CardNotify.both(this);
+                  LinearLayout rb = row("Biçim");
+                  rb.addView(chip("Soru + cevap birlikte", bo, v -> { sp.edit().putBoolean("cn_both", true).apply(); drawNotif(); }));
+                  rb.addView(chip("Önce soru, sonra cevap", !bo, v -> { sp.edit().putBoolean("cn_both", false).apply(); drawNotif(); }));
                   int au = CardNotify.autoSec(this);
                   LinearLayout ra = row("Cevap saate de gelsin (soru gittikten sonra, ayrı bildirim olarak)");
                   int[] aus = {0, 20, 30, 60, 120, 300};
