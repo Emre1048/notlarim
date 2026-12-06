@@ -3855,7 +3855,7 @@ jobs:
                   if (text.startsWith("@") && text.length() > 1) return describe(c, "not", text, idx, null);
                   Pattern gtag = Pattern.compile("(?iu)(^|\\s)#(görev|gorev)(?=\\s|$)");
                   if (gtag.matcher(text).find()) return describe(c, "gorev", gtag.matcher(text).replaceAll("$1").replaceAll("\\s+", " ").trim(), idx, null);
-                  if (Pattern.compile("(?iu)(^|\\s)#(alışkanlık|aliskanlik|doğumgünü|dogumgunu|sayaç|sayac|tema|kart|journal|şablon|sablon)(?=\\s|$)").matcher(text).find()) return describe(c, "not", text, idx, null);
+                  if (Pattern.compile("(?iu)(^|\\s)#(alışkanlık|aliskanlik|doğumgünü|dogumgunu|sayaç|sayac|gerisayım|gerisayim|yıldönümü|yildonumu|tema|kart|journal|şablon|sablon)(?=\\s|$)").matcher(text).find()) return describe(c, "not", text, idx, null);
                   if (Pattern.compile("\\[\\[[^\\]]+\\]\\]").matcher(text).find() || text.contains(" :: ") || Pattern.compile("(?i)(^|\\s)#card\\b").matcher(text).find())
                       return describe(c, "defter", text, idx, null);
                   String ph = titleHit(idx.pano, text);
