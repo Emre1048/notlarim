@@ -615,7 +615,7 @@ jobs:
               static class Card { File file; String id, front, back, page; long due; boolean fresh; List<String> tags = new ArrayList<>(); }
 
               static String clean(String t) {
-                  return t.replaceAll("(?i)(^|\\s)#card(?=\\s|$)", " ").replaceAll("(^|\\s)#\\[\\[[^\\]]*\\]\\]", " ").replaceAll("(^|\\s)#[\\p{L}\\p{N}_\\-/]+", " ")
+                  return t.replaceAll("(?i)(^|\\s)#(card|kart)(?=\\s|$)", " ").replaceAll("(^|\\s)#\\[\\[[^\\]]*\\]\\]", " ").replaceAll("(^|\\s)#[\\p{L}\\p{N}_\\-/]+", " ")
                           .replaceAll("\\[\\[([^\\]]*)\\]\\]", "$1").replaceAll("\\s\\^[a-z0-9-]{4,}\\s*$", "").replaceAll("\\*\\*|__|==|~~", "").replaceAll("\\s+", " ").trim();
               }
 
@@ -636,13 +636,13 @@ jobs:
                       for (File f : fs) {
                           if (!f.isFile() || !f.getName().endsWith(".md")) continue;
                           String raw = Store.read(f);
-                          if (!raw.toLowerCase(Store.TR).contains("#card")) continue;
+                          if (!raw.toLowerCase(Store.TR).contains("#card") && !raw.toLowerCase(Store.TR).contains("#kart")) continue;
                           JSONObject meta = meta(raw);
                           String ft = Store.fmTitle(raw), page = ft != null && !ft.isEmpty() ? ft : f.getName().replaceAll("\\.md$", "");
                           String[] L = Store.stripFm(raw).split("\n");
                           for (int i = 0; i < L.length; i++) {
                               String l = L[i];
-                              if (!l.trim().startsWith("- ") || !Pattern.compile("(?i)(^|\\s)#card(\\s|$)").matcher(l).find()) continue;
+                              if (!l.trim().startsWith("- ") || !Pattern.compile("(?i)(^|\\s)#(card|kart)(\\s|$)").matcher(l).find()) continue;
                               Matcher im = Pattern.compile("\\^([a-z0-9]{4,})\\s*$").matcher(l);
                               if (!im.find()) continue;
                               Card k = new Card(); k.file = f; k.id = im.group(1); k.page = page;
