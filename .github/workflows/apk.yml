@@ -612,7 +612,7 @@ jobs:
 
           /** Defter kartları (#card): bekleyenleri bulur, widget'tan değerlendirir (aralıklı tekrar). */
           class Cards {
-              static class Card { File file; String id, front, back, page; long due; boolean fresh; List<String> tags = new ArrayList<>(); }
+              static class Card { File file; String id, front, back, page; long due; boolean fresh, pano; List<String> tags = new ArrayList<>(); }
 
               static String clean(String t) {
                   return t.replaceAll("(?i)(^|\\s)#(card|kart)(?=\\s|$)", " ").replaceAll("(^|\\s)#\\[\\[[^\\]]*\\]\\]", " ").replaceAll("(^|\\s)#[\\p{L}\\p{N}_\\-/]+", " ")
@@ -630,7 +630,28 @@ jobs:
               static List<Card> all(Context c) {
                   List<Card> out = new ArrayList<>();
                   File r = Store.root(c);
-                  for (String dn : new String[]{"Defter", "Defter/Günler"}) {
+                  /* Pano kartları: her kart #kart etiketli bir Pano notu (başlık = soru, gövde = cevap) */
+                  File[] pf = new File(r, "Pano").listFiles();
+                  if (pf != null) for (File f : pf) {
+                      if (!f.isFile() || !f.getName().endsWith(".md")) continue;
+                      String raw = Store.read(f);
+                      int fe = raw.startsWith("---\n") ? raw.indexOf("\n---", 4) : -1;
+                      String fmp = fe > 0 ? raw.substring(0, fe) : "";
+                      boolean isK = Pattern.compile("(?m)^tags:.*\"kart\"").matcher(fmp).find() || Pattern.compile("(?iu)(^|\\s)#kart(\\s|$)").matcher(raw).find();
+                      if (!isK || raw.contains(" :: ") || Pattern.compile("(?m)^tags:.*\"şablon\"").matcher(fmp).find()) continue;
+                      Card k = new Card(); k.file = f; k.pano = true; k.page = "Kartlar";
+                      Matcher im = Pattern.compile("(?m)^id:\\s*(\\S+)").matcher(fmp); k.id = im.find() ? im.group(1) : f.getName();
+                      String ft = Store.fmTitle(raw), body = Store.stripFm(raw).replaceAll("!\\[\\[[^\\]]*\\]\\]", "");
+                      List<String> bl = new ArrayList<>(); for (String l : body.split("\n")) { String x = clean(l.replaceFirst("^\\s*[-*]\\s+(\\[.\\]\\s*)?", "")); if (!x.isEmpty()) bl.add(x); }
+                      String front = ft == null ? "" : clean(ft);
+                      if (front.isEmpty() && !bl.isEmpty()) front = bl.remove(0);
+                      if (front.isEmpty()) continue;
+                      k.front = front; StringBuilder bk = new StringBuilder(); for (String x : bl) bk.append(bl.size() > 1 ? "• " : "").append(x).append('\n'); k.back = bk.toString().trim();
+                      Matcher km = Pattern.compile("(?m)^kategori:\\s*\"?(.*?)\"?\\s*$").matcher(fmp); if (km.find() && !km.group(1).isEmpty()) k.tags.add(km.group(1));
+                      JSONObject sr = panoSr(raw); k.fresh = sr == null; k.due = sr == null ? 0 : sr.optLong("d", 0);
+                      out.add(k);
+                  }
+                  for (String dn : new String[]{}) {
                       File[] fs = new File(r, dn).listFiles();
                       if (fs == null) continue;
                       for (File f : fs) {
@@ -718,7 +739,13 @@ jobs:
                   return d < 7 ? d + " gün" : d < 30 ? Math.round(d / 7.0) + " hf" : d < 365 ? Math.round(d / 30.0) + " ay" : Math.round(d / 365.0) + " yıl";
               }
 
+              static JSONObject panoSr(String raw) {
+                  Matcher m = Pattern.compile("(?m)^tekrar:\\s*(\\{.*\\})\\s*$").matcher(raw);
+                  if (raw.startsWith("---") && m.find()) try { return new JSONObject(m.group(1)); } catch (Exception e) { }
+                  return null;
+              }
               static JSONObject srOf(Card k) {
+                  if (k.pano) return panoSr(Store.read(k.file));
                   JSONObject mm = meta(Store.read(k.file)).optJSONObject(k.id);
                   return mm == null ? null : mm.optJSONObject("sr");
               }
@@ -727,6 +754,16 @@ jobs:
               /** "Sonra göster": ms sonra yeniden sor (uygulamadaki 10 dk … 1 yıl seçenekleri). */
               static boolean gradeAt(Context c, Card k, long ms) { return gradeWith(c, k, -1, ms); }
               static boolean gradeWith(Context c, Card k, int g, long ms) {
+                  if (k.pano) try {
+                      String raw = Store.read(k.file); JSONObject o = panoSr(raw); double[] s;
+                      if (g >= 0) s = sched(o, g);
+                      else { double e = o == null ? 2.5 : o.optDouble("e", 2.5), r = o == null ? 0 : o.optDouble("r", 0); s = new double[]{Math.max(1, Math.round(ms / 864e5)), e, r + 1, System.currentTimeMillis() + ms}; }
+                      JSONObject sr = new JSONObject(); sr.put("i", (long) s[0]); sr.put("e", Math.round(s[1] * 100) / 100.0); sr.put("r", (long) s[2]); sr.put("d", (long) s[3]);
+                      String line = "tekrar: " + sr.toString(); int e = raw.startsWith("---\n") ? raw.indexOf("\n---", 4) : -1; String out;
+                      if (e > 0) { String fm = raw.substring(0, e), rest = raw.substring(e); Matcher m = Pattern.compile("(?m)^tekrar:.*$").matcher(fm); fm = m.find() ? fm.substring(0, m.start()) + line + fm.substring(m.end()) : fm + "\n" + line; out = fm + rest; }
+                      else out = "---\n" + line + "\n---\n" + raw;
+                      return Store.write(k.file, out);
+                  } catch (Exception ex) { return false; }
                   try {
                       String raw = Store.read(k.file);
                       JSONObject meta = meta(raw), mm = meta.optJSONObject(k.id);
@@ -1986,7 +2023,7 @@ jobs:
                       RemoteViews v = new RemoteViews(c.getPackageName(), R.layout.widget_mandala);
                       head(c, v, done, all);
                       v.setProgressBar(R.id.m_bar, Math.max(1, all), done, false);
-                      v.setOnClickPendingIntent(R.id.m_head, W.app(c, "gorevler", base() + 91));
+                      v.setOnClickPendingIntent(R.id.m_head, W.app(c, "mandala", base() + 91));
                       v.setOnClickPendingIntent(R.id.m_ref, W.bc(c, getClass(), REF, base() + 92, null));
                       Intent si = new Intent(c, ListService.class).putExtra("kind", kind()).putExtra("wid", id);
                       si.setData(Uri.parse("notlarim://" + kind() + "/" + id));
