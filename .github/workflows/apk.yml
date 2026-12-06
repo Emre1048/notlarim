@@ -3588,6 +3588,7 @@ jobs:
               }
               static String mtick(Context c, String id) {
                   if (id == null) return null;
+                  if (id.startsWith("pano:")) return panoHabTick(c, id);
                   if (!id.startsWith("b:")) { String hr = htick(c, id); if (hr != null) return hr; }
                   if (id.startsWith("b:")) return mblock(c, id.substring(2));
                   String td = today();
@@ -3605,7 +3606,49 @@ jobs:
               /* ---------- Alışkanlıklar: Görevler/Alışkanlıklar/Alışkanlıklar.md (Mandala'nın yerine) ---------- */
               static File habitFile(Context c) { return new File(new File(new File(root(c), "Görevler"), "Alışkanlıklar"), "Alışkanlıklar.md"); }
               /** Bugünün alışkanlıkları: {id, ad, yapıldı} */
+              /* Pano #alışkanlık notları: her gün sıfırlanan onay listesi. id = "pano:dosya:satır" */
+              static boolean isHabFile(String raw) {
+                  int fe = raw.startsWith("---\n") ? raw.indexOf("\n---", 4) : -1; String fmp = fe > 0 ? raw.substring(0, fe) : "";
+                  return Pattern.compile("(?m)^tags:.*\"(alışkanlık|aliskanlik)\"").matcher(fmp).find() || Pattern.compile("(?iu)(^|\\s)#(alışkanlık|aliskanlik)(\\s|$)").matcher(raw).find();
+              }
+              static boolean modToday(File f) { return new SimpleDateFormat("yyyy-MM-dd", Locale.US).format(new java.util.Date(f.lastModified())).equals(today()); }
+              static String habName(String l) { return l.replaceFirst("^\\s*[-*+] \\[.\\] ?", "").replaceAll("\\s*<!--[^>]*?-->", "").replaceAll("(^|\\s)#[\\p{L}\\p{N}_\\-/]+", "$1").replaceAll("\\s+", " ").trim(); }
+              static List<String[]> panoHabits(Context c) {
+                  List<String[]> out = new ArrayList<>(); File[] pf = new File(root(c), "Pano").listFiles(); if (pf == null) return out;
+                  java.util.Arrays.sort(pf, (a, b) -> a.getName().compareTo(b.getName()));
+                  for (File f : pf) {
+                      if (!f.isFile() || !f.getName().endsWith(".md")) continue;
+                      String raw = read(f); if (!isHabFile(raw)) continue; boolean td = modToday(f);
+                      String[] L = raw.split("\n", -1);
+                      for (int i = 0; i < L.length; i++) { if (!L[i].matches("^\\s*[-*+] \\[.\\] .*")) continue; String nm = habName(L[i]); if (nm.isEmpty()) continue;
+                          boolean d = td && L[i].matches("^\\s*[-*+] \\[[xX]\\] .*"); out.add(new String[]{"pano:" + f.getName() + ":" + i, nm, d ? "1" : "0"}); }
+                  }
+                  return out;
+              }
+              static synchronized String panoHabTick(Context c, String id) {
+                  String[] p = id.split(":"); if (p.length < 3) return null; File f = new File(new File(root(c), "Pano"), id.substring(5, id.lastIndexOf(':'))); int li;
+                  try { li = Integer.parseInt(p[p.length - 1]); } catch (Exception e) { return null; }
+                  String raw = read(f); String[] L = raw.split("\n", -1); if (li >= L.length || !L[li].matches("^\\s*[-*+] \\[.\\] .*")) return "Alışkanlık bulunamadı";
+                  if (!modToday(f)) for (int i = 0; i < L.length; i++) if (L[i].matches("^\\s*[-*+] \\[[xX]\\] .*")) L[i] = L[i].replaceFirst("\\[[xX]\\]", "[ ]").replaceAll("\\s*<!--o:[^>]*?-->", "");
+                  boolean was = L[li].matches("^\\s*[-*+] \\[[xX]\\] .*");
+                  L[li] = was ? L[li].replaceFirst("\\[[xX]\\]", "[ ]") : L[li].replaceFirst("\\[ \\]", "[x]");
+                  if (!write(f, String.join("\n", L))) return "Kaydedilemedi";
+                  /* Alışkanlıklar/Kayıt.md: bugünün listesi (istatistik için) */
+                  try {
+                      Matcher im = Pattern.compile("(?m)^id:\\s*(\\S+)").matcher(raw); String nid = im.find() ? im.group(1) : f.getName();
+                      List<String> done = new ArrayList<>(); for (String l : L) if (l.matches("^\\s*[-*+] \\[[xX]\\] .*")) { String nm = habName(l); if (!nm.isEmpty()) done.add(nm); }
+                      File lf = new File(new File(root(c), "Alışkanlıklar"), "Kayıt.md"); lf.getParentFile().mkdirs();
+                      String lt = read(lf); if (lt.trim().isEmpty()) lt = "# Alışkanlık kaydı\n\n";
+                      String key = "- " + today() + " · " + nid + " · ", line = key + String.join(" | ", done);
+                      List<String> LL = new ArrayList<>(java.util.Arrays.asList(lt.split("\n", -1))); boolean found = false;
+                      for (int i = 0; i < LL.size(); i++) if (LL.get(i).startsWith(key) || LL.get(i).equals(key.trim())) { LL.set(i, line); found = true; break; }
+                      if (!found) { int at = 0; for (int i = 0; i < LL.size(); i++) if (LL.get(i).startsWith("- ")) { at = i; break; } if (at == 0) at = Math.min(2, LL.size()); LL.add(at, line); }
+                      write(lf, String.join("\n", LL));
+                  } catch (Exception e) { }
+                  return was ? "Geri alındı" : "✓ " + habName(L[li]);
+              }
               static List<String[]> zen9(Context c) {
+                  List<String[]> ph = panoHabits(c); if (!ph.isEmpty()) return ph;
                   List<String[]> out = new ArrayList<>();
                   String txt = read(habitFile(c)), td = today();
                   java.util.Set<String> done = new java.util.HashSet<>();
