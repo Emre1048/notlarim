@@ -163,8 +163,7 @@ jobs:
                   String op = in.getStringExtra("op"), path = in.getStringExtra("path"), tab = in.getStringExtra("tab");
                   if ("perm".equals(op)) {
                       try {
-                          if (android.os.Build.VERSION.SDK_INT >= 30 && !android.os.Environment.isExternalStorageManager())
-                              startActivity(new Intent(android.provider.Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, android.net.Uri.parse("package:" + getPackageName())).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+                          if (Store.noAccess()) Store.permFix(this);
                           else startActivity(new Intent(this, MainActivity.class).putExtra("tab", "pano").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
                       } catch (Exception e) { }
                       finish(); overridePendingTransition(0, 0); return;
@@ -319,7 +318,7 @@ jobs:
                       Store.updateAll(this);
                   } catch (Throwable e) {
                       cleanup();
-                      Toast.makeText(this, "Eklenemedi: önce uygulamayı açıp dosya izni ver (" + e.getMessage() + ")", Toast.LENGTH_LONG).show();
+                      Store.permFix(this);
                   }
                   finish();
               }
@@ -1680,7 +1679,7 @@ jobs:
                   boolean r;
                   if (mode.equals("oto")) r = Store.smartAdd(this, t, idx != null ? idx : Store.index(this));
                   else r = mode.equals("gorev") ? Store.addTask(this, t) : mode.equals("gunluk") ? Store.addJournal(this, t) : mode.equals("defter") ? Store.addDefter(this, t) : Store.addNote(this, t);
-                  Toast.makeText(this, r ? (Store.lastMsg != null ? "✓ " + Store.lastMsg : "✓ Kaydedildi") : "Kaydedilemedi: önce uygulamayı açıp dosya izni ver", Toast.LENGTH_SHORT).show();
+                  if (r) Toast.makeText(this, Store.lastMsg != null ? "✓ " + Store.lastMsg : "✓ Kaydedildi", Toast.LENGTH_SHORT).show(); else Store.permFix(this);
                   Store.updateAll(this);
                   Reminders.scheduleAsync(this);
                   if (r) finish();
@@ -3602,7 +3601,7 @@ jobs:
                   final List<String> tags = new ArrayList<>(sel);
                   try {
                       boolean ok = save(this, text, title, imgs, tags, lpDone ? lpRes : null, url, !lpDone && url != null);
-                      Toast.makeText(this, ok ? (lastAppended != null ? "“" + lastAppended + "” notuna eklendi" : "Pano'ya eklendi") : "Eklenemedi: önce Notlarım'ı açıp dosya izni ver", Toast.LENGTH_SHORT).show();
+                      if (ok) Toast.makeText(this, lastAppended != null ? "“" + lastAppended + "” notuna eklendi" : "Pano'ya eklendi", Toast.LENGTH_SHORT).show(); else Store.permFix(this);
                   } catch (Throwable e) {
                       Toast.makeText(this, "Eklenemedi: " + e.getMessage(), Toast.LENGTH_LONG).show();
                   }
@@ -3791,6 +3790,21 @@ jobs:
           /** Widget'lar ve hızlı ekleme için klasör yardımcıları. */
           public class Store {
               static final Locale TR = new Locale("tr", "TR");
+
+              static boolean noAccess() { return android.os.Build.VERSION.SDK_INT >= 30 && !Environment.isExternalStorageManager(); }
+              /** Kaydedilemezse: dosya izni kapalıysa doğrudan izin ekranını, değilse uygulamayı açar. */
+              static void permFix(Context c) {
+                  try {
+                      if (noAccess()) {
+                          android.widget.Toast.makeText(c, "Dosya izni kapalı: açılan ekranda “Tüm dosyalara erişim”i aç", android.widget.Toast.LENGTH_LONG).show();
+                          try { c.startActivity(new android.content.Intent(android.provider.Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, android.net.Uri.parse("package:" + c.getPackageName())).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)); }
+                          catch (Exception e) { c.startActivity(new android.content.Intent(android.provider.Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)); }
+                      } else {
+                          android.widget.Toast.makeText(c, "Kaydedilemedi: klasör yazılamıyor (" + root(c).getAbsolutePath() + ")", android.widget.Toast.LENGTH_LONG).show();
+                          c.startActivity(new android.content.Intent(c, MainActivity.class).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK));
+                      }
+                  } catch (Exception e) { }
+              }
 
               static File root(Context c) {
                   String r = c.getSharedPreferences("n", Context.MODE_PRIVATE).getString("root", "");
