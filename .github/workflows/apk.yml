@@ -161,6 +161,14 @@ jobs:
                   super.onCreate(b);
                   Intent in = getIntent();
                   String op = in.getStringExtra("op"), path = in.getStringExtra("path"), tab = in.getStringExtra("tab");
+                  if ("perm".equals(op)) {
+                      try {
+                          if (android.os.Build.VERSION.SDK_INT >= 30 && !android.os.Environment.isExternalStorageManager())
+                              startActivity(new Intent(android.provider.Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, android.net.Uri.parse("package:" + getPackageName())).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+                          else startActivity(new Intent(this, MainActivity.class).putExtra("tab", "pano").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+                      } catch (Exception e) { }
+                      finish(); overridePendingTransition(0, 0); return;
+                  }
                   if ("tick".equals(op)) {
                       String r = Store.tick(this, in.getStringExtra("file"), in.getStringExtra("tid"), in.getStringExtra("line"));
                       if (r != null) Toast.makeText(this, r, Toast.LENGTH_SHORT).show();
@@ -1958,7 +1966,7 @@ jobs:
                               java.util.Collections.sort(ts, gk.thenComparing(key));
                               String last = null;
                               boolean anyPano = false; for (Store.Task t : ts) if (t.file != null && t.file.startsWith("Pano/")) anyPano = true;
-                              if (!anyPano && (src.isEmpty() || src.equals("*"))) { Row dg = new Row(); dg.title = "Pano görevleri bulunamadı"; dg.snip = Store.gorevDiag(c); dg.big = ""; dg.pri = 4; dg.tab = "pano"; out.add(dg); }
+                              if (!anyPano && (src.isEmpty() || src.equals("*"))) { Row dg = new Row(); dg.title = "Pano görevleri bulunamadı"; dg.snip = Store.gorevDiag(c); dg.big = ""; dg.pri = 4; dg.tab = "pano"; dg.tid = "__perm"; out.add(dg); }
                               for (Store.Task t : ts) {
                                   String g = gm.equals("pri") ? (t.pri < 4 ? "Öncelik " + t.pri : "Önceliksiz") : gm.equals("proj") ? pj(t) : gm.equals("date") ? dgroup(t, td) : null;
                                   if (g != null && !g.equals(last)) { Row h = new Row(); h.head = true; h.title = g; h.tab = "gorevler"; out.add(h); last = g; }
@@ -2136,6 +2144,7 @@ jobs:
                               v.setViewPadding(R.id.k_body, 0, Math.round((compact ? 2 : 5) * dn), 0, Math.round((compact ? 2 : 5) * dn));
                               v.setTextViewText(R.id.k_proj, "");
                           }
+                          if ("__perm".equals(r.tid)) { fill.putExtra("op", "perm"); v.setInt(R.id.k_sub, "setMaxLines", 4); }
                           if (r.path != null) fill.putExtra("path", r.path).putExtra("direct", true);
                           if (r.file != null && r.line != null) fill.putExtra("op", "tsheet").putExtra("file", r.file).putExtra("line", r.line);
                           v.setOnClickFillInIntent(R.id.k_body, fill);
@@ -4800,9 +4809,12 @@ jobs:
               }
 
               static String gorevDiag(Context c) {
-                  File d = new File(root(c), "Pano"); File[] pf = d.listFiles(); int n = 0, g = 0;
+                  File d = new File(root(c), "Pano"); File[] pf = d.listFiles(); int n = 0, g = 0, bad = 0;
                   java.util.Set<String> gix = gorevIndex(c);
-                  if (pf != null) for (File f : pf) if (f.isFile() && f.getName().endsWith(".md")) { n++; if (isGorevNote(read(f)) || gix.contains("Pano/" + f.getName())) g++; }
+                  boolean acc0 = android.os.Build.VERSION.SDK_INT < 30 || android.os.Environment.isExternalStorageManager();
+                  if (pf != null) for (File f : pf) if (f.isFile() && f.getName().endsWith(".md")) { n++; if (!f.canRead() || (f.length() > 0 && read(f).isEmpty())) bad++; if (isGorevNote(read(f)) || gix.contains("Pano/" + f.getName())) g++; }
+                  if (!acc0) return "Tüm dosyalara erişim KAPALI — açmak için dokun. (" + n + " not görüldü, " + bad + " tanesi okunamadı)";
+                  if (bad > 0) return bad + " Pano notu okunamadı (izin/eşitleme). " + n + " not görüldü, " + g + " #görev";
                   if (pf != null && g == 0) return n + " Pano notu görüldü, hiçbiri #görev · uygulamanın listesi: " + (gix.isEmpty() ? "henüz yok (Notlarım'ı bir kez aç)" : String.join(", ", gix));
                   boolean acc = android.os.Build.VERSION.SDK_INT < 30 || android.os.Environment.isExternalStorageManager();
                   return (pf == null ? "Pano klasörü okunamadı" : n + " Pano notu görüldü, " + g + " tanesi #görev") + " · tüm dosyalara erişim " + (acc ? "açık" : "KAPALI") + " · " + d.getAbsolutePath();
