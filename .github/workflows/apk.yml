@@ -1957,6 +1957,8 @@ jobs:
                                       : gm.equals("date") ? (a, b) -> dgroupOrd(a, td) - dgroupOrd(b, td) : (a, b) -> 0;
                               java.util.Collections.sort(ts, gk.thenComparing(key));
                               String last = null;
+                              boolean anyPano = false; for (Store.Task t : ts) if (t.file != null && t.file.startsWith("Pano/")) anyPano = true;
+                              if (!anyPano && (src.isEmpty() || src.equals("*"))) { Row dg = new Row(); dg.title = "Pano görevleri bulunamadı"; dg.snip = Store.gorevDiag(c); dg.big = ""; dg.pri = 4; dg.tab = "pano"; out.add(dg); }
                               for (Store.Task t : ts) {
                                   String g = gm.equals("pri") ? (t.pri < 4 ? "Öncelik " + t.pri : "Önceliksiz") : gm.equals("proj") ? pj(t) : gm.equals("date") ? dgroup(t, td) : null;
                                   if (g != null && !g.equals(last)) { Row h = new Row(); h.head = true; h.title = g; h.tab = "gorevler"; out.add(h); last = g; }
@@ -4786,6 +4788,14 @@ jobs:
                       }
                   }
                   return Pattern.compile("(?iu)(^|\\s)#(görev|gorev)(?![\\p{L}\\p{N}_])").matcher(raw).find();
+              }
+
+              /** Widget'ta Pano görevi çıkmazsa nedenini söyler: klasör okunuyor mu, kaç #görev notu var, tüm dosya erişimi açık mı. */
+              static String gorevDiag(Context c) {
+                  File d = new File(root(c), "Pano"); File[] pf = d.listFiles(); int n = 0, g = 0;
+                  if (pf != null) for (File f : pf) if (f.isFile() && f.getName().endsWith(".md")) { n++; if (isGorevNote(read(f))) g++; }
+                  boolean acc = android.os.Build.VERSION.SDK_INT < 30 || android.os.Environment.isExternalStorageManager();
+                  return (pf == null ? "Pano klasörü okunamadı" : n + " Pano notu görüldü, " + g + " tanesi #görev") + " · tüm dosyalara erişim " + (acc ? "açık" : "KAPALI") + " · " + d.getAbsolutePath();
               }
 
               static void nestTasks(List<Task> ft, List<Task> out) {
