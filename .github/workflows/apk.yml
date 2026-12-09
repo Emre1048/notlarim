@@ -535,7 +535,7 @@ jobs:
                   v.setTextViewText(R.id.k_head, dk.isEmpty() ? (due.isEmpty() ? "Kartlar · Bugün ⌄" : "Bugün · " + due.size() + " bekliyor ⌄") : Cards.deckName(dk) + " · " + due.size() + (nd > 0 ? " (" + nd + " bekliyor)" : "") + " ⌄");
                   v.setOnClickPendingIntent(R.id.k_head, W.act(c, DeckActivity.class, 67, 0));
                   v.setOnClickPendingIntent(R.id.k_set, W.act(c, DeckActivity.class, 68, 0));
-                  v.setOnClickPendingIntent(R.id.k_open, W.app(c, "defter", 61));
+                  v.setOnClickPendingIntent(R.id.k_open, W.tag(c, W.KART, "kartlar", 61));
                   v.setOnClickPendingIntent(R.id.k_ref, W.bc(c, CardWidget.class, REF, 66, null));
                   v.setTextViewTextSize(R.id.k_front, TypedValue.COMPLEX_UNIT_SP, 17 * sc);
                   v.setTextViewTextSize(R.id.k_back, TypedValue.COMPLEX_UNIT_SP, 15 * sc);
@@ -813,7 +813,7 @@ jobs:
               public void onUpdate(Context c, AppWidgetManager m, int[] ids) {
                   for (int id : ids) {
                       RemoteViews v = new RemoteViews(c.getPackageName(), R.layout.widget_counters);
-                      v.setOnClickPendingIntent(R.id.c_head, W.app(c, "gorevler", 81));
+                      v.setOnClickPendingIntent(R.id.c_head, W.tag(c, W.SAYAC, "sayaclar", 81));
                       Intent si = new Intent(c, ListService.class).putExtra("kind", "counters").putExtra("wid", id);
                       si.setData(Uri.parse("notlarim://counters/" + id));
                       v.setRemoteAdapter(R.id.c_list, si);
@@ -1479,7 +1479,7 @@ jobs:
                               }
                           } else if (kind.equals("counters")) {
                               for (Store.Counter k : Store.counters(c)) {
-                                  Row r = new Row(); r.title = (k.pin ? "📌 " : "") + k.title; r.big = k.big; r.snip = k.sub; r.tab = "gorevler"; out.add(r);
+                                  Row r = new Row(); r.title = (k.pin ? "📌 " : "") + k.title; r.big = k.big; r.snip = k.sub; r.tab = k.path != null ? "pano" : "sayaclar"; r.path = k.path; out.add(r);
                               }
                           } else if (kind.equals("kalan")) {
                               for (String[] z : Store.zen9(c)) if (!z[2].equals("1")) {
@@ -1515,7 +1515,7 @@ jobs:
                                   r.snip = sb.toString();
                                   String p = pj(t);
                                   r.big = gm.equals("proj") || p.equals("Gelen Kutusu") ? "" : "# " + p;
-                                  r.tab = "gorevler"; r.file = t.file; r.tid = t.id; r.line = t.raw;
+                                  r.tab = "gorevler"; r.file = t.file; r.tid = t.id; r.line = t.raw; if (t.file != null && t.file.startsWith("Pano/")) { r.tab = "pano"; r.path = new java.io.File(Store.root(c), t.file).getAbsolutePath(); }
                                   out.add(r);
                               }
                           } else {
@@ -1665,6 +1665,7 @@ jobs:
                           v.setViewPadding(R.id.k_chk, hp, vp, Math.round(14 * c.getResources().getDisplayMetrics().density), vp);
                           v.setTextViewTextSize(R.id.k_sub, TypedValue.COMPLEX_UNIT_SP, 13 * sc);
                           v.setTextViewTextSize(R.id.k_proj, TypedValue.COMPLEX_UNIT_SP, 13 * sc);
+                          if (r.path != null) fill.putExtra("path", r.path).putExtra("direct", true);
                           v.setOnClickFillInIntent(R.id.k_body, fill);
                           Intent tk = new Intent().putExtra("op", "tick").putExtra("file", r.file).putExtra("tid", r.tid).putExtra("line", r.line);
                           v.setOnClickFillInIntent(R.id.k_chk, tk);
@@ -1676,6 +1677,7 @@ jobs:
                           v.setTextViewTextSize(R.id.n_big, TypedValue.COMPLEX_UNIT_SP, 15 * sc);
                           v.setTextViewTextSize(R.id.n_title, TypedValue.COMPLEX_UNIT_SP, 14 * sc);
                           v.setTextViewTextSize(R.id.n_sub, TypedValue.COMPLEX_UNIT_SP, 12 * sc);
+                          if (r.path != null) fill.putExtra("path", r.path).putExtra("direct", true);
                           v.setOnClickFillInIntent(R.id.n_root, fill);
                       } else {
                           v = new RemoteViews(c.getPackageName(), R.layout.w_item);
@@ -2109,7 +2111,7 @@ jobs:
 
               void head(Context c, RemoteViews v, int done, int all) {
                   v.setTextViewText(R.id.m_count, all == 0 ? "" : "Bugün " + done + "/" + all);
-                  v.setTextViewText(R.id.m_empty, all == 0 ? "Alışkanlıkları Görevler'de ya da Pano'da #alışkanlık ile ekleyince burada görünür." : "🎉 Bugün hepsi tamam");
+                  v.setTextViewText(R.id.m_empty, all == 0 ? "Pano'da #alışkanlık etiketli bir not aç; maddeleri burada görünür, her gün sıfırlanır." : "🎉 Bugün hepsi tamam");
               }
 
               @Override
@@ -2120,7 +2122,7 @@ jobs:
                       RemoteViews v = new RemoteViews(c.getPackageName(), R.layout.widget_mandala);
                       head(c, v, done, all);
                       v.setProgressBar(R.id.m_bar, Math.max(1, all), done, false);
-                      v.setOnClickPendingIntent(R.id.m_head, W.app(c, "mandala", base() + 91));
+                      v.setOnClickPendingIntent(R.id.m_head, W.tag(c, W.ALIS, "mandala", base() + 91));
                       v.setOnClickPendingIntent(R.id.m_ref, W.bc(c, getClass(), REF, base() + 92, null));
                       Intent si = new Intent(c, ListService.class).putExtra("kind", kind()).putExtra("wid", id);
                       si.setData(Uri.parse("notlarim://" + kind() + "/" + id));
@@ -2146,7 +2148,7 @@ jobs:
               @Override void head(Context c, RemoteViews v, int done, int all) {
                   v.setTextViewText(R.id.m_title, "Kalanlar");
                   v.setTextViewText(R.id.m_count, all == 0 ? "" : (all - done) == 0 ? "hepsi tamam" : (all - done) + " kaldı");
-                  v.setTextViewText(R.id.m_empty, all == 0 ? "Alışkanlıkları Görevler'de ya da Pano'da #alışkanlık ile ekleyince burada görünür." : "🎉 Bugün hepsi tamam");
+                  v.setTextViewText(R.id.m_empty, all == 0 ? "Pano'da #alışkanlık etiketli bir not aç; maddeleri burada görünür, her gün sıfırlanır." : "🎉 Bugün hepsi tamam");
               }
           }
           EOF_NOTLARIM
@@ -2736,9 +2738,9 @@ jobs:
                   }
                   for (Store.Counter k : Store.counters(c)) {
                       if (k.next == null) continue;
-                      String what = k.kind.equals("countdown") ? k.title : k.title + " (" + k.what + ")";
-                      Item a = new Item(); a.at = at(k.next, 9, 0); a.title = "Bugün"; a.body = what; a.tab = "gorevler"; out.add(a);
-                      Item b = new Item(); b.at = a.at - 86400000L; b.title = "Yarın"; b.body = what; b.tab = "gorevler"; out.add(b);
+                      String what = k.what == null || k.what.isEmpty() ? k.title : k.title + " (" + k.what + ")";
+                      Item a = new Item(); a.at = at(k.next, 9, 0); a.title = "Bugün"; a.body = what; a.tab = "sayaclar"; out.add(a);
+                      Item b = new Item(); b.at = a.at - 86400000L; b.title = "Yarın"; b.body = what; b.tab = "sayaclar"; out.add(b);
                   }
                   return out;
               }
@@ -3697,6 +3699,12 @@ jobs:
               static MBlock mfind(List<MBlock> bs, String bid) { for (MBlock b : bs) if (b.id.equals(bid)) return b; return null; }
               static boolean mdone(MBlock b) { if (b.items.isEmpty()) return false; for (MItem it : b.items) if (it.n <= 0) return false; return true; }
               /* ---------- Alışkanlıklar: Görevler/Alışkanlıklar/Alışkanlıklar.md (Mandala'nın yerine) ---------- */
+              /** Etiketi (ya da satır etiketi) eşleşen Pano notları, sabitli/yeni önce. */
+              static List<String> tagged(Context c, String re) {
+                  List<String> o = new ArrayList<>(); Pattern p = Pattern.compile("(?iu)^(" + re + ")$");
+                  for (PNote n : pano(c)) for (String tg : n.tags) if (p.matcher(tg).matches()) { o.add(n.path); break; }
+                  return o;
+              }
               static File habitFile(Context c) { return new File(new File(new File(root(c), "Görevler"), "Alışkanlıklar"), "Alışkanlıklar.md"); }
               /** Bugünün alışkanlıkları: {id, ad, yapıldı} */
               /* Pano #alışkanlık notları: her gün sıfırlanan onay listesi. id = "pano:dosya:satır" */
@@ -3822,9 +3830,93 @@ jobs:
               }
 
               /* ---------- sayaçlar ---------- */
-              static class Counter { String kind, title, date, next, what, big, sub; int ord; boolean pin; }
+              static class Counter { String kind, title, date, next, what, big, sub, path; int ord; boolean pin; }
 
+              /* ---------- Sayaçlar: Pano notlarındaki #doğumgünü / #yıldönümü / #gerisayım (#sayaç) / #günsayacı satırları ----------
+                 Etiket satırdaysa o satır, notun kendisindeyse notun tüm tarihli satırları sayaç olur (Pano ile aynı kural). */
+              static final Pattern CNT_TAG = Pattern.compile("(?iu)^(sayaç|sayac|doğumgünü|dogumgunu|dopumgünü|yıldönümü|yildonumu|gerisayım|gerisayim|geri-sayım|günsayacı|gunsayaci)$");
+              static String ckind(String tag) {
+                  String x = tag.toLowerCase(TR);
+                  if (x.matches("doğumgünü|dogumgunu|dopumgünü")) return "birthday";
+                  if (x.matches("yıldönümü|yildonumu")) return "yearly";
+                  if (x.matches("günsayacı|gunsayaci")) return "since";
+                  if (x.matches("sayaç|sayac|gerisayım|gerisayim|geri-sayım")) return "countdown";
+                  return null;
+              }
+              static final Pattern TAGP = Pattern.compile("(^|\\s)#([\\p{L}\\p{N}_\\-/]+)");
+              static String lineKind(String l) { Matcher m = TAGP.matcher(l); while (m.find()) { String k = ckind(m.group(2)); if (k != null) return k; } return null; }
+              static final String[] AYN = {"oca", "şub", "mar", "nis", "may", "haz", "tem", "ağu", "eyl", "eki", "kas", "ara"};
+              /** Satırdaki tarih: {yıl (yoksa 0), ay, gün, başlangıç, bitiş} */
+              static int[] tDate(String s) {
+                  String t = s.toLowerCase(TR); Matcher m;
+                  if (t.length() != s.length()) t = s.toLowerCase(Locale.ROOT);
+                  m = Pattern.compile("(\\d{4})-(\\d{1,2})-(\\d{1,2})").matcher(t);
+                  if (m.find()) return new int[]{Integer.parseInt(m.group(1)), Integer.parseInt(m.group(2)), Integer.parseInt(m.group(3)), m.start(), m.end()};
+                  m = Pattern.compile("(\\d{1,2})[./](\\d{1,2})(?:[./](\\d{4}|\\d{2}))?(?!\\d)").matcher(t);
+                  if (m.find()) { int y = 0; if (m.group(3) != null) { y = Integer.parseInt(m.group(3)); if (m.group(3).length() == 2) y += 2000; } return new int[]{y, Integer.parseInt(m.group(2)), Integer.parseInt(m.group(1)), m.start(), m.end()}; }
+                  m = Pattern.compile("(\\d{1,2})\\s*(" + String.join("|", AYN) + ")[a-zçğıöşü]*\\.?(?:\\s+(\\d{4}))?").matcher(t);
+                  if (m.find()) { int mo = 0; for (int i = 0; i < 12; i++) if (AYN[i].equals(m.group(2))) mo = i + 1; return new int[]{m.group(3) != null ? Integer.parseInt(m.group(3)) : 0, mo, Integer.parseInt(m.group(1)), m.start(), m.end()}; }
+                  return null;
+              }
+              static Calendar ymd(int y, int mo, int d) { Calendar c = Calendar.getInstance(); c.clear(); c.set(y, mo - 1, 1); c.set(Calendar.DATE, Math.min(d, c.getActualMaximum(Calendar.DATE))); return c; }
+              static long days(Calendar a, Calendar b) { return Math.round((a.getTimeInMillis() - b.getTimeInMillis()) / 864e5); }
+              static String trDate(Calendar c, boolean year) { return new SimpleDateFormat(year ? "d MMMM yyyy" : "d MMMM", TR).format(c.getTime()); }
+              static Counter cntItem(String line, String kind, String path) {
+                  int[] d = tDate(line); if (d == null || d[1] < 1 || d[1] > 12 || d[2] < 1 || d[2] > 31) return null;
+                  Calendar t = Calendar.getInstance(); t.set(Calendar.HOUR_OF_DAY, 0); t.set(Calendar.MINUTE, 0); t.set(Calendar.SECOND, 0); t.set(Calendar.MILLISECOND, 0);
+                  SimpleDateFormat fm = new SimpleDateFormat("yyyy-MM-dd", Locale.US);
+                  Counter x = new Counter(); x.kind = kind; x.path = path; x.pin = line.contains("📌");
+                  String rest = (line.substring(0, Math.min(d[3], line.length())) + " " + (d[4] <= line.length() ? line.substring(d[4]) : ""));
+                  x.title = rest.replaceAll("<!--[^>]*?-->", "").replaceFirst("^\\s*(?:[-*+]|\\d+[.)])\\s+(?:\\[[ xX]\\]\\s*)?", "").replaceAll("(^|\\s)#[\\p{L}\\p{N}_\\-/]+", "$1")
+                          .replaceAll("[📅⏰]\\s*\\S*", "").replace("📌", "").replaceAll("\\s\\^[\\w-]+\\s*$", "").replaceAll("\\s*[-–:,]\\s*$", "").replaceAll("\\s+", " ").trim();
+                  if (x.title.isEmpty()) x.title = "Sayaç";
+                  int ty = t.get(Calendar.YEAR); x.what = "";
+                  if (kind.equals("since")) {
+                      Calendar d0 = ymd(d[0] > 0 ? d[0] : ty, d[1], d[2]); if (d[0] == 0 && d0.after(t)) d0 = ymd(ty - 1, d[1], d[2]);
+                      long n = Math.max(0, days(t, d0));
+                      x.date = fm.format(d0.getTime()); x.big = n + " gün"; x.ord = 10000000; x.next = null; x.sub = "⌛ " + trDate(d0, true) + " tarihinden beri";
+                  } else if (kind.equals("countdown")) {
+                      Calendar d0 = ymd(d[0] > 0 ? d[0] : ty, d[1], d[2]); if (d[0] == 0 && d0.before(t)) d0 = ymd(ty + 1, d[1], d[2]);
+                      long n = days(d0, t);
+                      x.date = fm.format(d0.getTime()); x.big = n == 0 ? "Bugün" : Math.abs(n) + " gün " + (n > 0 ? "kaldı" : "geçti");
+                      x.ord = n < 0 ? 100000000 : (int) n; x.next = n >= 0 ? x.date : null; x.sub = "⏳ " + trDate(d0, true);
+                  } else {
+                      Calendar nx = ymd(ty, d[1], d[2]); if (nx.before(t)) nx = ymd(ty + 1, d[1], d[2]);
+                      long n = days(nx, t); int age = d[0] > 0 ? nx.get(Calendar.YEAR) - d[0] : 0;
+                      x.date = d[0] > 0 ? fm.format(ymd(d[0], d[1], d[2]).getTime()) : fm.format(nx.getTime());
+                      x.what = age <= 0 ? "" : kind.equals("birthday") ? (n == 0 ? age + " yaşına girdi" : age + " yaşına giriyor") : age + ". yıl dönümü";
+                      x.big = n == 0 ? "Bugün" : n + " gün kaldı"; x.ord = (int) n; x.next = fm.format(nx.getTime());
+                      x.sub = (kind.equals("birthday") ? "🎂 " : "💍 ") + (x.what.isEmpty() ? "" : x.what + " · ") + trDate(nx, false);
+                  }
+                  return x;
+              }
+              /** Bir Pano notunun ön bilgisindeki (tags: [...]) etiketler. */
+              static List<String> fmTags(String raw) {
+                  List<String> o = new ArrayList<>(); int fe = raw.startsWith("---") ? raw.indexOf("\n---", 4) : -1; if (fe < 0) return o;
+                  Matcher tm = Pattern.compile("\\ntags:\\s*\\[(.*)\\]").matcher(raw.substring(0, fe));
+                  if (tm.find()) for (String y : tm.group(1).split(",")) { y = y.trim().replaceAll("^[\"']|[\"']$", ""); if (!y.isEmpty()) o.add(y); }
+                  return o;
+              }
               static List<Counter> counters(Context c) {
+                  List<Counter> out = new ArrayList<>();
+                  File[] pf = new File(root(c), "Pano").listFiles();
+                  if (pf != null) for (File f : pf) {
+                      if (!f.isFile() || !f.getName().endsWith(".md")) continue;
+                      String raw = read(f), body = stripFm(raw), nk = null;
+                      if (!raw.contains("#") && !raw.contains("tags:")) continue;
+                      String lb = body.toLowerCase(TR);
+                      for (String tg : fmTags(raw)) { String k = ckind(tg); if (k != null && !lb.contains("#" + tg.toLowerCase(TR))) { nk = k; break; } }
+                      for (String l : body.split("\n")) {
+                          String k = lineKind(l); if (k == null) k = nk; if (k == null) continue;
+                          Counter x = cntItem(l, k, f.getAbsolutePath()); if (x != null) out.add(x);
+                      }
+                  }
+                  if (out.isEmpty()) return countersOld(c);
+                  Collections.sort(out, (a, b) -> a.pin != b.pin ? (a.pin ? -1 : 1) : Integer.compare(a.ord, b.ord));
+                  return out;
+              }
+              /** Eski Görevler/Sayaçlar.md (Pano'ya taşınmadıysa). */
+              static List<Counter> countersOld(Context c) {
                   List<Counter> out = new ArrayList<>();
                   File f = new File(new File(root(c), "Görevler"), "Sayaçlar.md");
                   SimpleDateFormat fm = new SimpleDateFormat("yyyy-MM-dd", Locale.US);
@@ -4628,7 +4720,7 @@ jobs:
                       v.setTextViewTextSize(R.id.t_title, TypedValue.COMPLEX_UNIT_SP, 19 * Store.scale(c) * size(c, id));
                       v.setTextColor(R.id.t_empty, dark(c, id) ? 0xFFA0A0A0 : 0xFF808080);
                       v.setOnClickPendingIntent(R.id.t_title, W.act(c, PickActivity.class, 2000 + id, id));
-                      v.setOnClickPendingIntent(R.id.t_logo, W.app(c, "gorevler", 21));
+                      v.setOnClickPendingIntent(R.id.t_logo, s.startsWith("Pano/") ? W.open(c, new java.io.File(Store.root(c), s.endsWith(".md") ? s : s + ".md").getAbsolutePath(), 21) : W.tag(c, W.GOREV, "gorevler", 21));
                       v.setOnClickPendingIntent(R.id.t_add, W.input(c, "gorev", 22));
                       Intent si = new Intent(c, ListService.class).putExtra("kind", "today").putExtra("wid", id);
                       si.setData(Uri.parse("notlarim://today/" + id));
@@ -4656,6 +4748,18 @@ jobs:
               }
               static PendingIntent app(Context c, String tab, int code) {
                   Intent i = new Intent(c, MainActivity.class).putExtra("tab", tab).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                  return PendingIntent.getActivity(c, code, i, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+              }
+              /** Etiketli notlar: tek not varsa doğrudan onu açar, birden çoksa uygulama o etiketin sayfasını açar. */
+              static final String GOREV = "görev|gorev", ALIS = "alışkanlık|aliskanlik", KART = "kart|card",
+                      SAYAC = "sayaç|sayac|doğumgünü|dogumgunu|yıldönümü|yildonumu|gerisayım|gerisayim|geri-sayım|günsayacı|gunsayaci";
+              static PendingIntent tag(Context c, String re, String tab, int code) {
+                  java.util.List<String> L; try { L = Store.tagged(c, re); } catch (Throwable e) { L = new java.util.ArrayList<>(); }
+                  if (L.size() == 1) return open(c, L.get(0), code);
+                  return app(c, tab, code);
+              }
+              static PendingIntent open(Context c, String path, int code) {
+                  Intent i = new Intent(c, MainActivity.class).putExtra("tab", "pano").putExtra("open", path).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
                   return PendingIntent.getActivity(c, code, i, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
               }
               static PendingIntent act(Context c, Class<?> k, int code, int wid) {
@@ -4935,7 +5039,7 @@ jobs:
             <FrameLayout android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1" android:layout_marginTop="2dp">
               <ListView android:id="@+id/c_list" android:layout_width="match_parent" android:layout_height="match_parent" android:divider="@null" android:dividerHeight="0dp"/>
               <TextView android:id="@+id/c_empty" android:layout_width="match_parent" android:layout_height="match_parent" android:gravity="center"
-                  android:textColor="#9A93B0" android:textSize="14sp" android:text="Sayaç yok. Görevler › Sayaçlar'dan ekle."/>
+                  android:textColor="#9A93B0" android:textSize="14sp" android:text="Sayaç yok. Pano'da #doğumgünü Annem 14.03.1960 ya da #gerisayım Sınav 20.06.2027 yaz."/>
             </FrameLayout>
           </LinearLayout>
           EOF_NOTLARIM
@@ -4967,7 +5071,7 @@ jobs:
               <FrameLayout android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1">
                 <ListView android:id="@+id/m_list" android:layout_width="match_parent" android:layout_height="match_parent" android:divider="#26888888" android:dividerHeight="1dp"/>
                 <TextView android:id="@+id/m_empty" android:layout_width="match_parent" android:layout_height="match_parent" android:gravity="center" android:padding="16dp"
-                    android:textColor="#808080" android:textSize="14sp" android:text="Alışkanlıkları Görevler'de ya da Pano'da #alışkanlık ile ekleyince burada görünür."/>
+                    android:textColor="#808080" android:textSize="14sp" android:text="Pano'da #alışkanlık etiketli bir not aç; maddeleri burada görünür, her gün sıfırlanır."/>
               </FrameLayout>
             </LinearLayout>
           </FrameLayout>
