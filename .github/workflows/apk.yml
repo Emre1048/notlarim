@@ -1016,11 +1016,19 @@ jobs:
           import android.widget.Toast;
 
           import java.util.List;
+          import java.util.ArrayList;
+          import java.util.LinkedHashMap;
+          import java.util.Locale;
+          import java.util.regex.Matcher;
+          import java.util.regex.Pattern;
 
           /** Ana ekranda alttan açılan beyaz panel (Todoist gibi): akıllı ekleme ve canlı arama. Sayfa değişmez. */
           public class InputActivity extends Activity {
               float dp; String mode; EditText ed; TextView prev, send, cam; LinearLayout chips, tokens, results, card; ScrollView resScroll;
               Store.Idx idx; final Handler h = new Handler(Looper.getMainLooper()); Runnable pending; int gen = 0;
+              LinearLayout sugs; HorizontalScrollView sugSc; final List<String> tagList = new ArrayList<>(), titleList = new ArrayList<>(); boolean sugBusy;
+              static final Locale TRL = new Locale("tr", "TR");
+              static final String[][] HSPEC = {{"görev", "✓"}, {"alışkanlık", "◎"}, {"kart", "🃏"}, {"doğumgünü", "🎂"}, {"gerisayım", "⏳"}, {"yıldönümü", "💍"}, {"günsayacı", "⌛"}, {"tema", "🎯"}, {"journal", "📔"}};
               static final String[][] MODES = {{"oto", "✦ Otomatik"}, {"not", "Not"}, {"gorev", "Görev"}, {"gunluk", "Günlük"}, {"defter", "Defter"}};
               static final int ACC = Color.parseColor("#DC4C3E"), INK = Color.parseColor("#202020"), MUT = Color.parseColor("#808080");
 
@@ -1068,6 +1076,12 @@ jobs:
                   prev = new TextView(this); prev.setTextSize(13.5f); prev.setTextColor(ACC); prev.setPadding(px(2), 0, px(2), px(6)); prev.setMaxLines(2);
                   card.addView(prev);
 
+                  // # ve @ yazınca öneriler (etiketler / not başlıkları)
+                  sugSc = new HorizontalScrollView(this); sugSc.setHorizontalScrollBarEnabled(false);
+                  sugs = new LinearLayout(this); sugs.setOrientation(LinearLayout.HORIZONTAL); sugs.setPadding(0, 0, 0, px(6));
+                  sugSc.addView(sugs); sugSc.setVisibility(View.GONE);
+                  card.addView(sugSc);
+
                   // hızlı jetonlar (görev için)
                   HorizontalScrollView th = new HorizontalScrollView(this); th.setHorizontalScrollBarEnabled(false);
                   tokens = new LinearLayout(this); tokens.setOrientation(LinearLayout.HORIZONTAL);
@@ -1102,17 +1116,54 @@ jobs:
                   root.addView(card, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM));
                   setContentView(root);
 
-                  new Thread(() -> { Store.Idx x = Store.index(this); h.post(() -> { idx = x; refresh(); }); }).start();
+                  new Thread(() -> {
+                      Store.Idx x = Store.index(this);
+                      LinkedHashMap<String, Integer> cnt = new LinkedHashMap<>();
+                      try { for (Store.PNote n : Store.pano(this)) for (String tg : n.tags) { String k = tg.trim(); if (!k.isEmpty()) cnt.put(k, (cnt.containsKey(k) ? cnt.get(k) : 0) + 1); } } catch (Throwable e) { }
+                      List<String> tg = new ArrayList<>(cnt.keySet()); java.util.Collections.sort(tg, (a, b2) -> cnt.get(b2) - cnt.get(a));
+                      for (String[] sp : HSPEC) { boolean has = false; for (String s : tg) if (s.equalsIgnoreCase(sp[0])) has = true; if (!has) tg.add(sp[0]); }
+                      h.post(() -> { idx = x; tagList.clear(); tagList.addAll(tg); titleList.clear(); if (x != null) for (String s : x.pano) if (s != null && !s.trim().isEmpty() && !titleList.contains(s.trim())) titleList.add(s.trim()); refresh(); sugCheck(); });
+                  }).start();
                   setMode(mode);
                   ed.addTextChangedListener(new TextWatcher() {
                       public void beforeTextChanged(CharSequence s, int a, int b2, int c) { }
                       public void onTextChanged(CharSequence s, int a, int b2, int c) { }
-                      public void afterTextChanged(Editable s) { if (pending != null) h.removeCallbacks(pending); pending = InputActivity.this::refresh; h.postDelayed(pending, 120); }
+                      public void afterTextChanged(Editable s) { if (pending != null) h.removeCallbacks(pending); pending = InputActivity.this::refresh; h.postDelayed(pending, 120); if (!sugBusy) sugCheck(); }
                   });
                   send.setOnClickListener(v -> go());
                   ed.setOnEditorActionListener((v, id, e) -> { if (id == EditorInfo.IME_ACTION_DONE || id == EditorInfo.IME_ACTION_SEARCH) { go(); return true; } return false; });
                   // hızlı arama her açılışta boş başlar
                   ed.requestFocus();
+              }
+
+              void sugHide() { if (sugSc != null) { sugSc.setVisibility(View.GONE); sugs.removeAllViews(); } }
+              /** İmlecin önündeki #… ya da @… için öneri çipleri: dokununca yazılanın yerine geçer. */
+              void sugCheck() {
+                  if (sugs == null || mode == null || mode.equals("ara")) { sugHide(); return; }
+                  final int p = ed.getSelectionStart(); final String v = ed.getText().toString();
+                  if (p < 0 || p > v.length() || p != ed.getSelectionEnd()) { sugHide(); return; }
+                  String pre = v.substring(0, p); char k = '#';
+                  Matcher m = Pattern.compile("(^|[\\s(])#([\\p{L}\\p{N}_\\-/]{0,30})$").matcher(pre);
+                  if (!m.find()) { k = '@'; m = Pattern.compile("(^|[\\s(])@([^\\n@#\\[\\]]{0,40})$").matcher(pre); if (!m.find()) { sugHide(); return; } }
+                  final String q = m.group(2).toLowerCase(TRL); final int start = m.start(2) - 1; final boolean atStart = pre.substring(0, start).trim().isEmpty();
+                  List<String> a = new ArrayList<>(), b = new ArrayList<>();
+                  for (String s : k == '#' ? tagList : titleList) { String l = s.toLowerCase(TRL); if (q.isEmpty() || l.startsWith(q)) a.add(s); else if (l.contains(q)) b.add(s); }
+                  a.addAll(b); if (a.size() > 15) a = a.subList(0, 15);
+                  if (a.isEmpty()) { sugHide(); return; }
+                  sugs.removeAllViews();
+                  for (final String s : a) {
+                      String ic = ""; if (k == '#') for (String[] sp : HSPEC) if (sp[0].equalsIgnoreCase(s)) ic = sp[1] + " ";
+                      TextView c = chip(ic + (k == '#' ? "#" : "@") + s, false);
+                      final boolean tag = k == '#';
+                      c.setOnClickListener(x -> {
+                          String ins = tag ? "#" + s.replaceAll("\\s+", "") + " " : (atStart ? "@" + s + " " : "[[" + s + "]] ");
+                          int e = Math.min(ed.getSelectionStart() < 0 ? p : ed.getSelectionStart(), ed.length());
+                          sugBusy = true; ed.getText().replace(start, Math.max(start, e), ins); sugBusy = false;
+                          ed.setSelection(Math.min(ed.length(), start + ins.length())); sugHide(); refresh();
+                      });
+                      sugs.addView(c);
+                  }
+                  sugSc.setVisibility(View.VISIBLE); sugSc.scrollTo(0, 0);
               }
 
               TextView chip(String label, boolean on) {
