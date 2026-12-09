@@ -618,12 +618,9 @@ jobs:
                   c4.addView(sh);
                   subBox = new LinearLayout(this); subBox.setOrientation(LinearLayout.VERTICAL);
                   c4.addView(subBox);
-                  subIn = new EditText(this); subIn.setHint("＋  Alt-görev ekle"); subIn.setTextSize(15); subIn.setTextColor(0xFF246FE0); subIn.setHintTextColor(0xFF246FE0); subIn.setSingleLine(true);
-                  subIn.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);
-                  subIn.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_DONE);
-                  subIn.setBackground(null); subIn.setPadding(0, (int) dp(10), 0, (int) dp(6));
-                  subIn.setOnEditorActionListener((tv, a, ev) -> { addSub(subIn.getText().toString()); subIn.setText(""); return true; });
-                  c4.addView(subIn);
+                  TextView subAdd = new TextView(this); subAdd.setText("＋  Alt-görev ekle"); subAdd.setTextSize(15); subAdd.setTextColor(0xFF246FE0); subAdd.setPadding(0, (int) dp(12), 0, (int) dp(8));
+                  subAdd.setOnClickListener(v -> showSubAdd());
+                  c4.addView(subAdd);
                   body.addView(c4);
                   drawSubs();
 
@@ -693,9 +690,11 @@ jobs:
                   }
                   drawSubs(); Store.updateAll(this);
               }
-              void addSub(String txt) {
+              void addSub(String txt) { addSub(txt, null, null, 4); }
+              void addSub(String txt, String sdate, String stime, int spri) {
                   String t = txt == null ? "" : txt.replace('\n', ' ').trim();
                   if (t.isEmpty()) return;
+                  t = t + (spri < 4 ? " p" + spri : "") + (sdate != null ? " 📅 " + sdate : "") + (sdate != null && stime != null ? " ⏰ " + stime : "");
                   File f = new File(Store.root(this), file); String[] L = Store.read(f).split("\n", -1); int k = lineIdx(L);
                   if (k < 0) { Toast.makeText(this, "Görev bulunamadı (değişmiş olabilir)", Toast.LENGTH_SHORT).show(); return; }
                   int base = Store.indent(line), last = k; String lead = null;
@@ -711,6 +710,79 @@ jobs:
                   o.add(last + 1, lead + "- [ ] " + t);
                   Store.write(f, String.join("\n", o));
                   drawSubs(); Store.updateAll(this);
+              }
+
+              /** "Alt-görev ekle": klavyeyle birlikte alttan açılan hızlı ekleme paneli (ad, tarih, öncelik, saat, gönder). */
+              String qd = null, qt = null; int qp = 4;
+              void showSubAdd() {
+                  qd = null; qt = null; qp = 4;
+                  final android.app.Dialog dlg = new android.app.Dialog(this);
+                  dlg.requestWindowFeature(android.view.Window.FEATURE_NO_TITLE);
+                  LinearLayout box = new LinearLayout(this); box.setOrientation(LinearLayout.VERTICAL);
+                  GradientDrawable bg = new GradientDrawable(); bg.setColor(Color.WHITE); float r = dp(22); bg.setCornerRadii(new float[]{r, r, r, r, 0, 0, 0, 0});
+                  box.setBackground(bg); box.setPadding((int) dp(18), (int) dp(10), (int) dp(18), (int) dp(14));
+                  View h = new View(this); GradientDrawable hb = new GradientDrawable(); hb.setColor(0xFFD0D0D0); hb.setCornerRadius(dp(3)); h.setBackground(hb);
+                  LinearLayout.LayoutParams hl = new LinearLayout.LayoutParams((int) dp(40), (int) dp(5)); hl.gravity = Gravity.CENTER_HORIZONTAL; hl.bottomMargin = (int) dp(10);
+                  box.addView(h, hl);
+                  final EditText in = new EditText(this); in.setHint("Alt görev ismi"); in.setTextSize(21); in.setTextColor(0xFF202020); in.setHintTextColor(0xFFA0A0A0); in.setBackground(null);
+                  in.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES); in.setSingleLine(true);
+                  in.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_SEND); in.setPadding(0, (int) dp(10), 0, (int) dp(14));
+                  box.addView(in);
+                  LinearLayout row = new LinearLayout(this); row.setOrientation(LinearLayout.HORIZONTAL); row.setGravity(Gravity.CENTER_VERTICAL);
+                  HorizontalScrollView hs = new HorizontalScrollView(this); hs.setHorizontalScrollBarEnabled(false);
+                  LinearLayout chips = new LinearLayout(this); chips.setOrientation(LinearLayout.HORIZONTAL); hs.addView(chips);
+                  final Button bd = chip("🗓 Tarih", 0xFF202020, null), bp = chip("⚑ Öncelik", 0xFF202020, null), bt = chip("⏰ Saat", 0xFF202020, null);
+                  chips.addView(bd); chips.addView(bp); chips.addView(bt);
+                  row.addView(hs, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+                  Button send = new Button(this); send.setText("➤"); send.setTextColor(Color.WHITE); send.setTextSize(18);
+                  GradientDrawable sg = new GradientDrawable(); sg.setColor(0xFF3B4A6B); sg.setCornerRadius(dp(14)); send.setBackground(sg);
+                  row.addView(send, new LinearLayout.LayoutParams((int) dp(56), (int) dp(48)));
+                  box.addView(row);
+                  final Runnable upd = () -> {
+                      bd.setText("🗓 " + (qd == null ? "Tarih" : qd.equals(ymd(0)) ? "Bugün" : qd.equals(ymd(1)) ? "Yarın" : qd.substring(8) + "." + qd.substring(5, 7)));
+                      bp.setText("⚑ " + (qp < 4 ? "P" + qp : "Öncelik")); bp.setTextColor(Color.parseColor(PC[qp]));
+                      bt.setText("⏰ " + (qt == null ? "Saat" : qt));
+                  };
+                  bd.setOnClickListener(v -> {
+                      android.widget.PopupMenu pm = new android.widget.PopupMenu(this, bd);
+                      pm.getMenu().add(0, 0, 0, "Bugün"); pm.getMenu().add(0, 1, 1, "Yarın"); pm.getMenu().add(0, 2, 2, "Hafta sonu"); pm.getMenu().add(0, 3, 3, "Gelecek hafta"); pm.getMenu().add(0, 4, 4, "Tarihsiz"); pm.getMenu().add(0, 5, 5, "Seç…");
+                      pm.setOnMenuItemClickListener(mi -> {
+                          int id = mi.getItemId(); Calendar c = Calendar.getInstance();
+                          if (id == 0) qd = ymd(0); else if (id == 1) qd = ymd(1);
+                          else if (id == 2) { int d = (Calendar.SATURDAY - c.get(Calendar.DAY_OF_WEEK) + 7) % 7; qd = ymd(d == 0 ? 7 : d); }
+                          else if (id == 3) { int d = (Calendar.MONDAY - c.get(Calendar.DAY_OF_WEEK) + 7) % 7; qd = ymd(d == 0 ? 7 : d); }
+                          else if (id == 4) { qd = null; qt = null; }
+                          else { new DatePickerDialog(this, (dv, y, m, d) -> { qd = String.format(Locale.US, "%04d-%02d-%02d", y, m + 1, d); upd.run(); }, c.get(Calendar.YEAR), c.get(Calendar.MONTH), c.get(Calendar.DAY_OF_MONTH)).show(); }
+                          upd.run(); return true;
+                      });
+                      pm.show();
+                  });
+                  bp.setOnClickListener(v -> {
+                      android.widget.PopupMenu pm = new android.widget.PopupMenu(this, bp);
+                      for (int i = 1; i <= 4; i++) pm.getMenu().add(0, i, i, "⚑ P" + i);
+                      pm.setOnMenuItemClickListener(mi -> { qp = mi.getItemId(); upd.run(); return true; });
+                      pm.show();
+                  });
+                  bt.setOnClickListener(v -> new TimePickerDialog(this, (tv, hh, mm) -> { qt = String.format(Locale.US, "%02d:%02d", hh, mm); if (qd == null) qd = ymd(0); upd.run(); }, 9, 0, true).show());
+                  final Runnable go = () -> {
+                      String t = in.getText().toString().trim();
+                      if (t.isEmpty()) { dlg.dismiss(); return; }
+                      addSub(t, qd, qt, qp);
+                      dlg.dismiss();
+                  };
+                  send.setOnClickListener(v -> go.run());
+                  in.setOnEditorActionListener((tv, a, ev) -> { go.run(); return true; });
+                  upd.run();
+                  dlg.setContentView(box);
+                  android.view.Window w = dlg.getWindow();
+                  if (w != null) {
+                      w.setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(Color.TRANSPARENT));
+                      w.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                      w.setGravity(Gravity.BOTTOM);
+                      w.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_VISIBLE | WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
+                  }
+                  dlg.show();
+                  in.requestFocus();
               }
 
               LinearLayout.LayoutParams w() { LinearLayout.LayoutParams l = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1); l.rightMargin = (int) dp(8); return l; }
