@@ -1019,7 +1019,7 @@ jobs:
 
           /** Ana ekranda alttan açılan beyaz panel (Todoist gibi): akıllı ekleme ve canlı arama. Sayfa değişmez. */
           public class InputActivity extends Activity {
-              float dp; String mode; EditText ed; TextView prev, send, cam; LinearLayout chips, tokens, results; ScrollView resScroll;
+              float dp; String mode; EditText ed; TextView prev, send, cam; LinearLayout chips, tokens, results, card; ScrollView resScroll;
               Store.Idx idx; final Handler h = new Handler(Looper.getMainLooper()); Runnable pending; int gen = 0;
               static final String[][] MODES = {{"oto", "✦ Otomatik"}, {"not", "Not"}, {"gorev", "Görev"}, {"gunluk", "Günlük"}, {"defter", "Defter"}};
               static final int ACC = Color.parseColor("#DC4C3E"), INK = Color.parseColor("#202020"), MUT = Color.parseColor("#808080");
@@ -1037,7 +1037,7 @@ jobs:
 
                   FrameLayout root = new FrameLayout(this);
                   root.setOnClickListener(v -> finish());
-                  LinearLayout card = new LinearLayout(this);
+                  card = new LinearLayout(this);
                   card.setOrientation(LinearLayout.VERTICAL);
                   card.setClickable(true);
                   card.setPadding(px(18), px(10), px(14), px(14));
@@ -1137,6 +1137,12 @@ jobs:
                   send.setText(ara ? "🔍" : "➤");
                   cam.setVisibility(ara ? View.GONE : View.VISIBLE);
                   resScroll.setVisibility(ara ? View.VISIBLE : View.GONE);
+                  /* aramada panel ekranı doldurur, sonuç alanı kalan yeri alır: klavye açılınca alttaki sıra (simgeler) kesilmez */
+                  LinearLayout.LayoutParams rl = (LinearLayout.LayoutParams) resScroll.getLayoutParams();
+                  rl.height = ara ? 0 : Math.round(getResources().getDisplayMetrics().heightPixels * 0.42f); rl.weight = ara ? 1 : 0; resScroll.setLayoutParams(rl);
+                  FrameLayout.LayoutParams fl = new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, ara ? FrameLayout.LayoutParams.MATCH_PARENT : FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM);
+                  if (ara) fl.topMargin = px(48);
+                  card.setLayoutParams(fl);
                   refresh();
               }
 
