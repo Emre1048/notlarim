@@ -4726,11 +4726,12 @@ jobs:
                   }
                   /* Pano #görev notları: maddeler; p1–p4 öncelik, 📅 tarih, ⏰ saat */
                   File[] pf = new File(root(c), "Pano").listFiles();
+                  java.util.Set<String> gix = gorevIndex(c);
                   if (pf != null && (src.isEmpty() || src.equals("*") || src.startsWith("Pano/"))) for (File f : pf) {
                       if (!f.isFile() || !f.getName().endsWith(".md")) continue;
                       if (src.startsWith("Pano/") && !("Pano/" + f.getName()).equals(src + (src.endsWith(".md") ? "" : ".md"))) continue;
                       String raw = read(f); int fe = raw.startsWith("---\n") ? raw.indexOf("\n---", 4) : -1; String fmp = fe > 0 ? raw.substring(0, fe) : "";
-                      if (!isGorevNote(raw)) continue;
+                      if (!isGorevNote(raw) && !gix.contains("Pano/" + f.getName())) continue;
                       String ft = fmTitle(raw); String nt = (ft != null && !ft.isEmpty() ? ft : f.getName().replaceAll("\\.md$", "")).replaceAll("(?iu)\\s*#(görev|gorev)\\b", "").trim();
                       String[] LL = stripFm(raw).split("\n");
                       List<Task> pft = new ArrayList<>(); Task[] stk = new Task[32];
@@ -4791,9 +4792,18 @@ jobs:
               }
 
               /** Widget'ta Pano görevi çıkmazsa nedenini söyler: klasör okunuyor mu, kaç #görev notu var, tüm dosya erişimi açık mı. */
+              /** Pano uygulamasının yazdığı #görev notu listesi (.notlarim/gorev-notlari.json). */
+              static java.util.Set<String> gorevIndex(Context c) {
+                  java.util.Set<String> out = new java.util.HashSet<>();
+                  try { org.json.JSONArray a = new org.json.JSONObject(read(new File(new File(root(c), ".notlarim"), "gorev-notlari.json"))).getJSONArray("paths"); for (int i = 0; i < a.length(); i++) out.add(a.getString(i)); } catch (Exception e) { }
+                  return out;
+              }
+
               static String gorevDiag(Context c) {
                   File d = new File(root(c), "Pano"); File[] pf = d.listFiles(); int n = 0, g = 0;
-                  if (pf != null) for (File f : pf) if (f.isFile() && f.getName().endsWith(".md")) { n++; if (isGorevNote(read(f))) g++; }
+                  java.util.Set<String> gix = gorevIndex(c);
+                  if (pf != null) for (File f : pf) if (f.isFile() && f.getName().endsWith(".md")) { n++; if (isGorevNote(read(f)) || gix.contains("Pano/" + f.getName())) g++; }
+                  if (pf != null && g == 0) return n + " Pano notu görüldü, hiçbiri #görev · uygulamanın listesi: " + (gix.isEmpty() ? "henüz yok (Notlarım'ı bir kez aç)" : String.join(", ", gix));
                   boolean acc = android.os.Build.VERSION.SDK_INT < 30 || android.os.Environment.isExternalStorageManager();
                   return (pf == null ? "Pano klasörü okunamadı" : n + " Pano notu görüldü, " + g + " tanesi #görev") + " · tüm dosyalara erişim " + (acc ? "açık" : "KAPALI") + " · " + d.getAbsolutePath();
               }
