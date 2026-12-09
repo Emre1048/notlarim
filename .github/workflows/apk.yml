@@ -1966,7 +1966,7 @@ jobs:
                               java.util.Collections.sort(ts, gk.thenComparing(key));
                               String last = null;
                               boolean anyPano = false; for (Store.Task t : ts) if (t.file != null && t.file.startsWith("Pano/")) anyPano = true;
-                              if (!anyPano && (src.isEmpty() || src.equals("*"))) { Row dg = new Row(); dg.title = "Pano görevleri bulunamadı"; dg.snip = Store.gorevDiag(c); dg.big = ""; dg.pri = 4; dg.tab = "pano"; dg.tid = "__perm"; out.add(dg); }
+                              if (!anyPano && Store.gvRead(c) == null && (src.isEmpty() || src.equals("*"))) { Row dg = new Row(); dg.title = "Pano görevleri bulunamadı"; dg.snip = Store.gorevDiag(c); dg.big = ""; dg.pri = 4; dg.tab = "pano"; dg.tid = "__perm"; out.add(dg); }
                               for (Store.Task t : ts) {
                                   String g = gm.equals("pri") ? (t.pri < 4 ? "Öncelik " + t.pri : "Önceliksiz") : gm.equals("proj") ? pj(t) : gm.equals("date") ? dgroup(t, td) : null;
                                   if (g != null && !g.equals(last)) { Row h = new Row(); h.head = true; h.title = g; h.tab = "gorevler"; out.add(h); last = g; }
@@ -1980,7 +1980,7 @@ jobs:
                                   r.snip = sb.toString();
                                   String p = pj(t);
                                   r.big = gm.equals("proj") || p.equals("Gelen Kutusu") ? "" : "# " + p;
-                                  r.tab = "gorevler"; r.file = t.file; r.tid = t.id; r.line = t.raw; if (t.file != null && t.file.startsWith("Pano/")) { r.tab = "pano"; r.path = new java.io.File(Store.root(c), t.file).getAbsolutePath(); }
+                                  r.tab = "gorevler"; r.file = t.file; r.tid = t.id; r.line = t.raw; if (t.file != null && t.file.startsWith("Pano/")) { r.tab = "pano"; r.path = new java.io.File(Store.root(c), t.file).getAbsolutePath(); } else if (t.file != null && t.file.startsWith("gv:")) r.tab = "pano";
                                   out.add(r);
                                   for (Store.Task sk : t.subs) {
                                       Row sr = new Row(); sr.sub = true; sr.depth = Math.max(1, sk.ind - t.ind); sr.title = sk.title; sr.pri = sk.pri;
@@ -2146,7 +2146,7 @@ jobs:
                           }
                           if ("__perm".equals(r.tid)) { fill.putExtra("op", "perm"); v.setInt(R.id.k_sub, "setMaxLines", 4); }
                           if (r.path != null) fill.putExtra("path", r.path).putExtra("direct", true);
-                          if (r.file != null && r.line != null) fill.putExtra("op", "tsheet").putExtra("file", r.file).putExtra("line", r.line);
+                          if (r.file != null && r.line != null && !r.file.startsWith("gv:")) fill.putExtra("op", "tsheet").putExtra("file", r.file).putExtra("line", r.line);
                           v.setOnClickFillInIntent(R.id.k_body, fill);
                           Intent tk = new Intent().putExtra("op", "tick").putExtra("file", r.file).putExtra("tid", r.tid).putExtra("line", r.line);
                           v.setOnClickFillInIntent(R.id.k_chk, tk);
@@ -2424,6 +2424,8 @@ jobs:
                       if (!on) liveF().delete(); else liveCheck(true);
                   }
                   @JavascriptInterface public void liveCheckNow() { liveCheck(true); }
+                  @JavascriptInterface public void gvCache(String j) { Store.gvWrite(MainActivity.this, j); Store.updateAll(MainActivity.this); }
+                  @JavascriptInterface public String gvTake() { return Store.gvTake(MainActivity.this); }
                   @JavascriptInterface public void liveTick() { liveCheck(false); }
                   @JavascriptInterface public void liveOk() { LP().edit().putBoolean("pending", false).apply(); }
                   @JavascriptInterface public void liveRetry() { LP().edit().putBoolean("bad", false).apply(); }
@@ -3985,6 +3987,7 @@ jobs:
               /** Widget'tan görev tikleme. Tekrarlıysa bir sonraki tarihe atar. */
               static String tick(Context c, String file, String id, String line) {
                   if (file == null) return null;
+                  if (file.startsWith("gv:")) return gvTick(c, file.substring(3), line);
                   if (file.startsWith("Pano/")) {
                       File pf = new File(root(c), file); String[] PL = read(pf).split("\n", -1);
                       for (int i = 0; i < PL.length; i++) if (line != null && PL[i].equals(line) && PL[i].matches("^\\s*[-*+] \\[ \\] .*")) { PL[i] = PL[i].replaceFirst("\\[ \\]", "[x]"); return write(pf, String.join("\n", PL)) ? "Tamamlandı ✓" : "Kaydedilemedi"; }
@@ -4734,15 +4737,28 @@ jobs:
                       nestTasks(ft, out);
                   }
                   /* Pano #görev notları: maddeler; p1–p4 öncelik, 📅 tarih, ⏰ saat */
-                  File[] pf = new File(root(c), "Pano").listFiles();
-                  java.util.Set<String> gix = gorevIndex(c);
-                  if (pf != null && (src.isEmpty() || src.equals("*") || src.startsWith("Pano/"))) for (File f : pf) {
-                      if (!f.isFile() || !f.getName().endsWith(".md")) continue;
-                      if (src.startsWith("Pano/") && !("Pano/" + f.getName()).equals(src + (src.endsWith(".md") ? "" : ".md"))) continue;
-                      String raw = read(f); int fe = raw.startsWith("---\n") ? raw.indexOf("\n---", 4) : -1; String fmp = fe > 0 ? raw.substring(0, fe) : "";
-                      if (!isGorevNote(raw) && !gix.contains("Pano/" + f.getName())) continue;
-                      String ft = fmTitle(raw); String nt = (ft != null && !ft.isEmpty() ? ft : f.getName().replaceAll("\\.md$", "")).replaceAll("(?iu)\\s*#(görev|gorev)\\b", "").trim();
-                      String[] LL = stripFm(raw).split("\n");
+                  /* Kaynak: Notlarım'ın verdiği önbellek (dosya iznine bağlı değil); yoksa Pano dosyaları */
+                  List<String[]> srcs = new ArrayList<>();
+                  org.json.JSONArray gvc = gvRead(c);
+                  if (src.isEmpty() || src.equals("*") || src.startsWith("Pano/")) {
+                      if (gvc != null) {
+                          for (int q = 0; q < gvc.length(); q++) { org.json.JSONObject o = gvc.optJSONObject(q); if (o == null) continue; srcs.add(new String[]{"gv:" + o.optString("id"), o.optString("title", ""), o.optString("body", "")}); }
+                      } else {
+                          File[] pf = new File(root(c), "Pano").listFiles();
+                          java.util.Set<String> gix = gorevIndex(c);
+                          if (pf != null) for (File f : pf) {
+                              if (!f.isFile() || !f.getName().endsWith(".md")) continue;
+                              if (src.startsWith("Pano/") && !("Pano/" + f.getName()).equals(src + (src.endsWith(".md") ? "" : ".md"))) continue;
+                              String raw = read(f);
+                              if (!isGorevNote(raw) && !gix.contains("Pano/" + f.getName())) continue;
+                              String ft = fmTitle(raw);
+                              srcs.add(new String[]{"Pano/" + f.getName(), ft != null && !ft.isEmpty() ? ft : f.getName().replaceAll("\\.md$", ""), stripFm(raw)});
+                          }
+                      }
+                  }
+                  for (String[] sx : srcs) {
+                      String nt = sx[1].replaceAll("(?iu)\\s*#(görev|gorev)\\b", "").trim();
+                      String[] LL = sx[2].split("\n");
                       List<Task> pft = new ArrayList<>(); Task[] stk = new Task[32];
                       for (int li = 0; li < LL.length; li++) {
                           String l = LL[li];
@@ -4751,7 +4767,7 @@ jobs:
                               continue;
                           }
                           Matcher dm = dp.matcher(l); String d = dm.find() ? dm.group(1) : null;
-                          Task k = new Task(); k.pass = !(src.isEmpty() && (d == null || d.compareTo(td) > 0)); k.date = d == null ? "9999" : d; k.over = d != null && d.compareTo(td) < 0; k.file = "Pano/" + f.getName(); k.proj = nt.isEmpty() ? "Pano" : nt;
+                          Task k = new Task(); k.pass = !(src.isEmpty() && (d == null || d.compareTo(td) > 0)); k.date = d == null ? "9999" : d; k.over = d != null && d.compareTo(td) < 0; k.file = sx[0]; k.proj = nt.isEmpty() ? "Pano" : nt;
                           Matcher tm = tp.matcher(l); k.time = tm.find() ? tm.group(1) : null;
                           Matcher pm = Pattern.compile("(?i)(^|\\s)p([1-4])(?![\\p{L}\\p{N}])").matcher(l); k.pri = pm.find() ? Integer.parseInt(pm.group(2)) : 4;
                           k.title = cleanTask(l.replaceAll("<!--[^>]*?-->", "").replaceFirst("^\\s*[-*+] \\[.\\] ", "- [ ] ")).replaceAll("(?i)(^|\\s)p[1-4](?![\\p{L}\\p{N}])", " ").replaceAll("(?iu)(^|\\s)#(görev|gorev)\\b", " ").replaceAll("\\s+", " ").trim();
@@ -4801,6 +4817,39 @@ jobs:
               }
 
               /** Widget'ta Pano görevi çıkmazsa nedenini söyler: klasör okunuyor mu, kaç #görev notu var, tüm dosya erişimi açık mı. */
+              /* ---- görev önbelleği: Notlarım (web) #görev notlarını buraya verir; widget tikleri kuyruğa yazar, uygulama uygular ---- */
+              static File gvFile(Context c) { return new File(c.getFilesDir(), "gv.json"); }
+              static synchronized org.json.JSONArray gvRead(Context c) {
+                  File f = gvFile(c); if (!f.isFile()) return null;
+                  try { return new org.json.JSONArray(new String(Files.readAllBytes(f.toPath()), StandardCharsets.UTF_8)); } catch (Exception e) { return null; }
+              }
+              static synchronized void gvWrite(Context c, String j) {
+                  try { Files.write(gvFile(c).toPath(), j.getBytes(StandardCharsets.UTF_8)); } catch (Exception e) { }
+              }
+              static synchronized String gvTake(Context c) {
+                  android.content.SharedPreferences sp = c.getSharedPreferences("n", Context.MODE_PRIVATE);
+                  String q = sp.getString("gvq", "[]"); sp.edit().putString("gvq", "[]").apply(); return q;
+              }
+              static synchronized String gvTick(Context c, String id, String line) {
+                  org.json.JSONArray a = gvRead(c); if (a == null) return "Görev bulunamadı";
+                  try {
+                      for (int i = 0; i < a.length(); i++) {
+                          org.json.JSONObject o = a.getJSONObject(i); if (!o.optString("id").equals(id)) continue;
+                          String[] B = o.optString("body", "").split("\n", -1); boolean ok = false;
+                          for (int k = 0; k < B.length; k++) if (B[k].equals(line) && B[k].matches("^\\s*[-*+] \\[ \\] .*")) { B[k] = B[k].replaceFirst("\\[ \\]", "[x]"); ok = true; break; }
+                          if (!ok) return "Görev bulunamadı (değişmiş olabilir)";
+                          o.put("body", String.join("\n", B));
+                          Files.write(gvFile(c).toPath(), a.toString().getBytes(StandardCharsets.UTF_8));
+                          android.content.SharedPreferences sp = c.getSharedPreferences("n", Context.MODE_PRIVATE);
+                          org.json.JSONArray q = new org.json.JSONArray(sp.getString("gvq", "[]"));
+                          q.put(new org.json.JSONObject().put("id", id).put("line", line).put("done", true));
+                          sp.edit().putString("gvq", q.toString()).apply();
+                          return "Tamamlandı ✓";
+                      }
+                  } catch (Exception e) { return "Kaydedilemedi"; }
+                  return "Görev bulunamadı";
+              }
+
               /** Pano uygulamasının yazdığı #görev notu listesi (.notlarim/gorev-notlari.json). */
               static java.util.Set<String> gorevIndex(Context c) {
                   java.util.Set<String> out = new java.util.HashSet<>();
