@@ -540,7 +540,7 @@ jobs:
                   super.onCreate(b);
                   Intent in = getIntent();
                   file = in.getStringExtra("file"); line = in.getStringExtra("line"); path = in.getStringExtra("path");
-                  if (file == null || line == null || !file.startsWith("Pano/")) { openNote(); return; }
+                  if (file == null || line == null) { openNote(); return; }
                   getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
                   Matcher mp = Pattern.compile(PRI).matcher(line); if (mp.find()) pri = Integer.parseInt(mp.group(2));
                   Matcher md = Pattern.compile("📅\\s?(\\d{4}-\\d{2}-\\d{2})").matcher(line); date = md.find() ? md.group(1) : null;
@@ -1235,6 +1235,7 @@ jobs:
           public class InputActivity extends Activity {
               float dp; String mode; EditText ed; TextView prev, send, cam; LinearLayout chips, tokens, results, card; ScrollView resScroll;
               Store.Idx idx; final Handler h = new Handler(Looper.getMainLooper()); Runnable pending; int gen = 0;
+              static final java.util.concurrent.ExecutorService SEARCH_EX = java.util.concurrent.Executors.newSingleThreadExecutor();
               LinearLayout sugs; HorizontalScrollView sugSc; final List<String> tagList = new ArrayList<>(), titleList = new ArrayList<>(); boolean sugBusy;
               static final Locale TRL = new Locale("tr", "TR");
               static final String[][] HSPEC = {{"görev", "✓"}, {"alışkanlık", "◎"}, {"kart", "🃏"}, {"doğumgünü", "🎂"}, {"gerisayım", "⏳"}, {"yıldönümü", "💍"}, {"günsayacı", "⌛"}, {"tema", "🎯"}, {"journal", "📔"}};
@@ -1334,10 +1335,11 @@ jobs:
                       h.post(() -> { idx = x; tagList.clear(); tagList.addAll(tg); titleList.clear(); if (x != null) for (String s : x.pano) if (s != null && !s.trim().isEmpty() && !titleList.contains(s.trim())) titleList.add(s.trim()); refresh(); sugCheck(); });
                   }).start();
                   setMode(mode);
+                  if (mode.equals("ara")) SEARCH_EX.execute(() -> { try { Store.warm(this); } catch (Throwable e) { } });
                   ed.addTextChangedListener(new TextWatcher() {
                       public void beforeTextChanged(CharSequence s, int a, int b2, int c) { }
                       public void onTextChanged(CharSequence s, int a, int b2, int c) { }
-                      public void afterTextChanged(Editable s) { if (pending != null) h.removeCallbacks(pending); pending = InputActivity.this::refresh; h.postDelayed(pending, 120); if (!sugBusy) sugCheck(); }
+                      public void afterTextChanged(Editable s) { if (pending != null) h.removeCallbacks(pending); pending = InputActivity.this::refresh; h.postDelayed(pending, mode.equals("ara") ? 220 : 120); if (!sugBusy) sugCheck(); }
                   });
                   send.setOnClickListener(v -> go());
                   ed.setOnEditorActionListener((v, id, e) -> { if (id == EditorInfo.IME_ACTION_DONE || id == EditorInfo.IME_ACTION_SEARCH) { go(); return true; } return false; });
@@ -1414,7 +1416,7 @@ jobs:
                       prev.setTextColor(MUT);
                       tokens.setVisibility(View.GONE);
                       if (t.trim().isEmpty()) { results.removeAllViews(); return; }
-                      new Thread(() -> { List<Store.Hit> hs = Store.search(this, t, 80); h.post(() -> { if (my == gen) showHits(hs, t.trim()); }); }).start();
+                      SEARCH_EX.execute(() -> { if (my != gen) return; List<Store.Hit> hs = Store.search(this, t, 80); h.post(() -> { if (my == gen) showHits(hs, t.trim()); }); });
                       return;
                   }
                   if (t.trim().isEmpty() || idx == null) {
@@ -1932,7 +1934,7 @@ jobs:
                           v.setTextViewTextSize(R.id.k_sub, TypedValue.COMPLEX_UNIT_SP, 13 * sc);
                           v.setTextViewTextSize(R.id.k_proj, TypedValue.COMPLEX_UNIT_SP, 13 * sc);
                           if (r.path != null) fill.putExtra("path", r.path).putExtra("direct", true);
-                          if (r.file != null && r.file.startsWith("Pano/") && r.line != null) fill.putExtra("op", "tsheet").putExtra("file", r.file).putExtra("line", r.line);
+                          if (r.file != null && r.line != null) fill.putExtra("op", "tsheet").putExtra("file", r.file).putExtra("line", r.line);
                           v.setOnClickFillInIntent(R.id.k_body, fill);
                           Intent tk = new Intent().putExtra("op", "tick").putExtra("file", r.file).putExtra("tid", r.tid).putExtra("line", r.line);
                           v.setOnClickFillInIntent(R.id.k_chk, tk);
@@ -2011,9 +2013,13 @@ jobs:
               private ValueCallback<Uri[]> fileCb;
               private String pendingOpen;
 
-              private void openPath(String p) {
+              private void openPath(String p) { openPath(p, 0); }
+              /** Sayfa betiği henüz hazır değilse (soğuk açılış) vazgeçmez, hazır olunca notu açar; yoksa Pano ana ekranı açılıp kalıyordu. */
+              private void openPath(final String p, final int n) {
                   if (p == null || web == null) return;
-                  web.evaluateJavascript("window.__openPath&&window.__openPath(" + JSONObject.quote(p) + ")", null);
+                  web.evaluateJavascript("(typeof window.__openPath==='function')?(window.__openPath(" + JSONObject.quote(p) + "),1):0", r -> {
+                      if ("0".equals(r) && n < 50 && web != null) new android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(() -> openPath(p, n + 1), 300);
+                  });
               }
               private static final String HOST = "appassets.androidplatform.net";
 
@@ -4589,6 +4595,22 @@ jobs:
               }
 
               /** Tüm uygulamalarda arar; sonuçlar uygulama sırasına, sonra yeniliğe göre. */
+              /** Arama önbelleği: dosya değişmedikçe yeniden okunmaz, küçük harfe çevrilmez. {mtime, boyut, ham metin, küçük harf(ad+gövde)} */
+              static final java.util.concurrent.ConcurrentHashMap<String, Object[]> SC = new java.util.concurrent.ConcurrentHashMap<>();
+              static Object[] cached(File f) {
+                  String k = f.getAbsolutePath(); long mt = f.lastModified(), ln = f.length();
+                  Object[] e = SC.get(k);
+                  if (e != null && (Long) e[0] == mt && (Long) e[1] == ln) return e;
+                  String raw = read(f), nm = f.getName().replaceAll("\\.md$", "");
+                  e = new Object[]{mt, ln, raw, (nm + "\n" + stripFm(raw)).toLowerCase(TR)};
+                  SC.put(k, e); return e;
+              }
+              /** Aramayı ilk açılışta takılmasın diye dosyaları önceden belleğe alır. */
+              static void warm(Context c) {
+                  File r = root(c);
+                  for (String[] d : DIRS) { File[] fs = new File(r, d[0]).listFiles(); if (fs == null) continue; for (File f : fs) if (f.isFile() && f.getName().endsWith(".md")) cached(f); }
+              }
+
               static List<Hit> search(Context c, String q, int max) {
                   List<Hit> out = new ArrayList<>();
                   if (q == null || q.trim().isEmpty()) return out;
@@ -4599,8 +4621,9 @@ jobs:
                       if (fs == null) continue;
                       for (File f : fs) {
                           if (!f.isFile() || !f.getName().endsWith(".md")) continue;
-                          String raw = read(f), body = stripFm(raw), name = f.getName().replaceAll("\\.md$", "");
-                          if (!(name + "\n" + body).toLowerCase(TR).contains(ql)) continue;
+                          Object[] ce = cached(f);
+                          String raw = (String) ce[2], body = stripFm(raw), name = f.getName().replaceAll("\\.md$", "");
+                          if (!((String) ce[3]).contains(ql)) continue;
                           String ft = fmTitle(raw), title = ft != null && !ft.isEmpty() ? ft : name;
                           if (d[1].equals("gorevler")) {
                               // görevlerde her eşleşen görev ayrı sonuç
