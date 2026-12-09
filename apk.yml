@@ -1229,7 +1229,7 @@ jobs:
               }
 
               /** Liste satırı: başlık (h) ya da sonuç. */
-              static class Row { boolean head, photo; String title, snip, path, tab, file, tid, line, big, col; int pri = 4; }
+              static class Row { boolean head, photo, sub; int depth; String title, snip, path, tab, file, tid, line, big, col; int pri = 4; }
 
               static CharSequence hl(String s, String q) {
                   if (s == null) return "";
@@ -1314,6 +1314,13 @@ jobs:
                                   r.big = gm.equals("proj") ? "" : p.equals("Gelen Kutusu") ? "Gelen Kutusu 📥" : "# " + p;
                                   r.tab = "gorevler"; r.file = t.file; r.tid = t.id; r.line = t.raw;
                                   out.add(r);
+                                  for (Store.Task sk : t.subs) {
+                                      Row sr = new Row(); sr.sub = true; sr.depth = Math.max(1, sk.ind - t.ind); sr.title = sk.title; sr.pri = sk.pri;
+                                      String[] sdl = Store.dueLabel(sk.date, sk.time);
+                                      if (sdl != null) { sr.snip = sdl[0]; sr.col = sdl[1]; }
+                                      sr.big = ""; sr.tab = "gorevler"; sr.file = sk.file; sr.tid = sk.id; sr.line = sk.raw;
+                                      out.add(sr);
+                                  }
                               }
                           } else {
                               q = c.getSharedPreferences("n", Context.MODE_PRIVATE).getString("q", "");
@@ -1387,6 +1394,13 @@ jobs:
                           v.setViewPadding(R.id.k_chk, hp, vp, Math.round(14 * c.getResources().getDisplayMetrics().density), vp);
                           v.setTextViewTextSize(R.id.k_sub, TypedValue.COMPLEX_UNIT_SP, 13 * sc);
                           v.setTextViewTextSize(R.id.k_proj, TypedValue.COMPLEX_UNIT_SP, 13 * sc);
+                          if (r.sub) {
+                              float dn = c.getResources().getDisplayMetrics().density;
+                              v.setTextViewTextSize(R.id.k_text, TypedValue.COMPLEX_UNIT_SP, 13.5f * sc);
+                              v.setViewPadding(R.id.k_chk, Math.round((16 + 20 * r.depth) * dn), Math.round((compact ? 6 : 9) * dn), Math.round(12 * dn), Math.round((compact ? 6 : 9) * dn));
+                              v.setViewPadding(R.id.k_body, 0, Math.round((compact ? 2 : 5) * dn), 0, Math.round((compact ? 2 : 5) * dn));
+                              v.setTextViewText(R.id.k_proj, "");
+                          }
                           v.setOnClickFillInIntent(R.id.k_body, fill);
                           Intent tk = new Intent().putExtra("op", "tick").putExtra("file", r.file).putExtra("tid", r.tid).putExtra("line", r.line);
                           v.setOnClickFillInIntent(R.id.k_chk, tk);
@@ -2880,7 +2894,7 @@ jobs:
               }
 
               /* ---------- bugün ---------- */
-              static class Task { String date, time, title, file, id, raw; boolean over, rec; int pri = 4, subDone, subAll; }
+              static class Task { String date, time, title, file, id, raw; boolean over, rec, pass; int pri = 4, subDone, subAll, ind; Task parent; List<Task> subs = new ArrayList<>(); }
 
               static List<Task> todayTasks(Context c) { return tasks(c, ""); }
 
@@ -2901,26 +2915,35 @@ jobs:
                       if (!f.getName().endsWith(".md") || f.getName().equals("Sayaçlar.md")) continue;
                       if (!src.isEmpty() && !src.equals("*") && !f.getName().equals(src + ".md")) continue;
                       String[] LL = read(f).split("\n");
+                      List<Task> ft = new ArrayList<>(); Task[] stk = new Task[32];
                       for (int li = 0; li < LL.length; li++) {
                           String l = LL[li];
-                          if (!l.matches("^\\s*[-*] \\[ \\] .*")) continue;
+                          if (!l.matches("^\\s*[-*] \\[ \\] .*")) {
+                              if (l.matches("^\\s*[-*] .*")) { int qi = Math.min(indent(l), 30); for (int z = qi; z < stk.length; z++) stk[z] = null; }
+                              continue;
+                          }
                           Matcher dm = dp.matcher(l);
                           String d = dm.find() ? dm.group(1) : null;
-                          if (src.isEmpty() && (d == null || d.compareTo(td) > 0)) continue;
-                          Task k = new Task(); k.date = d == null ? "9999" : d; k.over = d != null && d.compareTo(td) < 0; k.file = f.getName();
+                          Task k = new Task(); k.pass = !(src.isEmpty() && (d == null || d.compareTo(td) > 0)); k.date = d == null ? "9999" : d; k.over = d != null && d.compareTo(td) < 0; k.file = f.getName();
                           Matcher tm = tp.matcher(l); k.time = tm.find() ? tm.group(1) : null;
                           k.title = cleanTask(l); k.raw = l;
                           Matcher im = Pattern.compile("\\^([\\w-]+)\\s*$").matcher(l); k.id = im.find() ? im.group(1) : null;
                           k.pri = l.contains("🔺") ? 1 : l.contains("⏫") ? 2 : l.contains("🔼") ? 3 : 4;
                           k.rec = l.contains("🔁");
                           int ind = indent(l);
+                          { int qi = Math.min(ind, 30); k.ind = ind; k.parent = qi > 0 ? stk[qi - 1] : null; for (int z = qi; z < stk.length; z++) stk[z] = null; stk[qi] = k; }
                           for (int j = li + 1; j < LL.length; j++) {
                               if (!LL[j].matches("^\\s*[-*] \\[.\\] .*")) { if (LL[j].trim().isEmpty()) continue; else break; }
                               int dj = indent(LL[j]);
                               if (dj <= ind) break;
                               if (dj == ind + 1) { k.subAll++; if (LL[j].matches("^\\s*[-*] \\[[xX]\\] .*")) k.subDone++; }
                           }
-                          out.add(k);
+                          ft.add(k);
+                      }
+                      for (Task t : ft) {
+                          Task top = null;
+                          for (Task a = t.parent; a != null; a = a.parent) if (a.pass) top = a;
+                          if (top != null) top.subs.add(t); else if (t.pass) out.add(t);
                       }
                   }
                   Collections.sort(out, (a, b) -> {
