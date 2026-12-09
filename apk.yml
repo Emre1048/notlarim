@@ -1251,7 +1251,7 @@ jobs:
                   final Context c; final String kind; final int wid;
                   List<Row> rows = new ArrayList<>(); String q = ""; float sc = 1f; boolean dark = false, compact = false;
 
-                  static String pj(Store.Task t) { return t.file == null ? "" : t.file.replaceAll("\\.md$", ""); }
+                  static String pj(Store.Task t) { return t.file == null ? "" : t.file.replaceAll("^.*/", "").replaceAll("\\.md$", ""); }
                   static int dgroupOrd(Store.Task t, String td) { if (t.date.equals("9999")) return Integer.MAX_VALUE; if (t.over) return 0; return Integer.parseInt(t.date.replace("-", "")) - 20000000; }
                   static String dgroup(Store.Task t, String td) { if (t.date.equals("9999")) return "Tarihsiz"; if (t.over) return "Gecikmiş"; if (t.date.equals(td)) return "Bugün"; if (t.date.equals(Store.day(1))) return "Yarın"; String[] d = Store.dueLabel(t.date, null); return d != null ? d[0] : t.date; }
 
@@ -2525,7 +2525,7 @@ jobs:
               /** Widget'tan görev tikleme. Tekrarlıysa bir sonraki tarihe atar. */
               static String tick(Context c, String file, String id, String line) {
                   if (file == null) return null;
-                  File f = new File(new File(root(c), "Görevler"), file);
+                  File f = file.contains("/") ? new File(root(c), file) : new File(new File(root(c), "Görevler"), file);
                   String cur = read(f);
                   if (cur.isEmpty()) return "Görev bulunamadı";
                   String[] L = cur.split("\n", -1);
@@ -2906,14 +2906,19 @@ jobs:
               /** src: "" = bugün + gecikenler (tüm projeler), "*" = tüm açık görevler, aksi halde proje adı (tüm açık görevleri). */
               static List<Task> tasks(Context c, String src) {
                   List<Task> out = new ArrayList<>();
+                  List<File> fl = new ArrayList<>();
                   File[] fs = new File(root(c), "Görevler").listFiles();
-                  if (fs == null) return out;
+                  if (fs != null) for (File gf : fs) fl.add(gf);
+                  File[] ps = new File(root(c), "Pano").listFiles();
+                  if (ps != null) for (File pf : ps) if (pf.isFile() && pf.getName().endsWith(".md") && isGorevNote(read(pf))) fl.add(pf);
+                  if (fl.isEmpty()) return out;
                   if (src == null) src = "";
                   String td = today();
                   Pattern dp = Pattern.compile("📅\\s*(\\d{4}-\\d{2}-\\d{2})"), tp = Pattern.compile("⏰\\s*(\\d{1,2}:\\d{2})");
-                  for (File f : fs) {
+                  for (File f : fl) {
                       if (!f.getName().endsWith(".md") || f.getName().equals("Sayaçlar.md")) continue;
                       if (!src.isEmpty() && !src.equals("*") && !f.getName().equals(src + ".md")) continue;
+                      String fid = "Pano".equals(f.getParentFile().getName()) ? "Pano/" + f.getName() : f.getName();
                       String[] LL = read(f).split("\n");
                       List<Task> ft = new ArrayList<>(); Task[] stk = new Task[32];
                       for (int li = 0; li < LL.length; li++) {
@@ -2924,7 +2929,7 @@ jobs:
                           }
                           Matcher dm = dp.matcher(l);
                           String d = dm.find() ? dm.group(1) : null;
-                          Task k = new Task(); k.pass = !(src.isEmpty() && (d == null || d.compareTo(td) > 0)); k.date = d == null ? "9999" : d; k.over = d != null && d.compareTo(td) < 0; k.file = f.getName();
+                          Task k = new Task(); k.pass = !(src.isEmpty() && (d == null || d.compareTo(td) > 0)); k.date = d == null ? "9999" : d; k.over = d != null && d.compareTo(td) < 0; k.file = fid;
                           Matcher tm = tp.matcher(l); k.time = tm.find() ? tm.group(1) : null;
                           k.title = cleanTask(l); k.raw = l;
                           Matcher im = Pattern.compile("\\^([\\w-]+)\\s*$").matcher(l); k.id = im.find() ? im.group(1) : null;
@@ -2952,6 +2957,20 @@ jobs:
                       return (a.time == null ? "99" : a.time).compareTo(b.time == null ? "99" : b.time);
                   });
                   return out;
+              }
+
+              /** Pano'daki #görev etiketli not mu (front matter tags ya da gövdede #görev). */
+              static boolean isGorevNote(String t) {
+                  if (t == null || t.isEmpty()) return false;
+                  if (t.startsWith("---")) {
+                      int e = t.indexOf("\n---", 3);
+                      if (e > 0) {
+                          String h = t.substring(0, e);
+                          if (Pattern.compile("(?im)^\\s*tags:.*(?<![\\p{L}\\p{N}_])(görev|gorev)(?![\\p{L}\\p{N}_])").matcher(h).find()) return true;
+                          if (Pattern.compile("(?im)^\\s*-\\s*\"?#?(görev|gorev)\"?\\s*$").matcher(h).find()) return true;
+                      }
+                  }
+                  return Pattern.compile("(?i)(^|\\s)#(görev|gorev)(?![\\p{L}\\p{N}_])").matcher(t).find();
               }
 
               static int indent(String l) {
