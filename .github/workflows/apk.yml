@@ -582,6 +582,17 @@ jobs:
                   String proj = gv() ? Store.gvTitle(this, file.substring(3)) : file.replaceAll("^.*/", "").replaceAll("\\.md$", "");
                   TextView bc = new TextView(this); bc.setText("📥  " + proj + "  ›"); bc.setTextSize(14); bc.setTextColor(0xFF707070); bc.setPadding((int) dp(6), 0, 0, (int) dp(8));
                   body.addView(bc);
+                  /* alt görevdeysek üst göreve dönüş */
+                  {
+                      String[] L0 = fileLines(); int k0 = lineIdx(L0), b0 = Store.indent(line);
+                      if (k0 > 0 && b0 > 0) for (int j = k0 - 1; j >= 0; j--) { String l = L0[j]; if (l.trim().isEmpty()) continue; if (Store.indent(l) < b0 && l.matches("^\\s*[-*+] \\[.\\] .*")) { parentLine = l; break; } if (Store.indent(l) == 0 && !l.matches("^\\s*[-*+] .*")) break; }
+                      if (parentLine != null) {
+                          TextView up = new TextView(this); up.setText("‹  " + coreTitle(parentLine)); up.setTextSize(15); up.setTextColor(0xFF246FE0); up.setTypeface(null, android.graphics.Typeface.BOLD);
+                          up.setPadding((int) dp(6), (int) dp(2), 0, (int) dp(10)); up.setMaxLines(1); up.setEllipsize(android.text.TextUtils.TruncateAt.END);
+                          up.setOnClickListener(v -> goParent());
+                          body.addView(up);
+                      }
+                  }
 
                   LinearLayout c1 = card(); c1.setOrientation(LinearLayout.HORIZONTAL); c1.setGravity(Gravity.CENTER_VERTICAL);
                   ck = new TextView(this); ck.setOnClickListener(v -> { save(false); String m = Store.tick(this, file, null, newLine()); done(m == null ? "" : m); });
@@ -642,7 +653,13 @@ jobs:
                   refresh();
               }
 
-              TextView ck; LinearLayout subBox; EditText subIn;
+              TextView ck; LinearLayout subBox; EditText subIn; String parentLine;
+              void goParent() {
+                  save(false);
+                  startActivity(new Intent(this, TaskSheetActivity.class).putExtra("file", file).putExtra("line", parentLine).putExtra("path", path).addFlags(Intent.FLAG_ACTIVITY_NO_ANIMATION));
+                  finish(); overridePendingTransition(0, 0);
+              }
+              @Override public void onBackPressed() { if (parentLine != null) goParent(); else { save(false); super.onBackPressed(); } }
 
               LinearLayout card() {
                   LinearLayout c = new LinearLayout(this); c.setOrientation(LinearLayout.VERTICAL);
