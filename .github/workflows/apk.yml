@@ -580,7 +580,7 @@ jobs:
                   sv.addView(body);
                   p.addView(sv, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
-                  String proj = file.replaceAll("^.*/", "").replaceAll("\\.md$", "");
+                  String proj = gv() ? Store.gvTitle(this, file.substring(3)) : file.replaceAll("^.*/", "").replaceAll("\\.md$", "");
                   TextView bc = new TextView(this); bc.setText("📥  " + proj + "  ›"); bc.setTextSize(14); bc.setTextColor(0xFF707070); bc.setPadding((int) dp(6), 0, 0, (int) dp(8));
                   body.addView(bc);
 
@@ -656,7 +656,8 @@ jobs:
                   GradientDrawable g = new GradientDrawable(); g.setShape(GradientDrawable.OVAL); g.setStroke((int) dp(2.5f), col); g.setColor(fill ? col : ((col & 0x00FFFFFF) | 0x1F000000)); return g;
               }
               File tf() { return file.contains("/") ? new File(Store.root(this), file) : new File(new File(Store.root(this), "Görevler"), file); }
-              String[] fileLines() { return Store.read(tf()).split("\n", -1); }
+              boolean gv() { return file != null && file.startsWith("gv:"); }
+              String[] fileLines() { return (gv() ? Store.gvBody(this, file.substring(3)) : Store.read(tf())).split("\n", -1); }
               int lineIdx(String[] L) { for (int i = 0; i < L.length; i++) if (L[i].equals(line)) return i; return -1; }
               void drawSubs() {
                   subBox.removeAllViews();
@@ -693,6 +694,7 @@ jobs:
               }
               void toggleSub(String s) {
                   if (s.matches("^\\s*[-*+] \\[ \\] .*")) { String m = Store.tick(this, file, null, s); if (m != null && m.startsWith("Görev bulunamadı")) Toast.makeText(this, m, Toast.LENGTH_SHORT).show(); }
+                  else if (gv()) { Store.gvOp(this, file.substring(3), "rep", s, s.replaceFirst("\\[[xX]\\]", "[ ]").replaceAll("\\s*✅\\s*\\d{4}-\\d{2}-\\d{2}", "")); }
                   else {
                       File f = tf(); String[] L = Store.read(f).split("\n", -1);
                       for (int i = 0; i < L.length; i++) if (L[i].equals(s)) { L[i] = L[i].replaceFirst("\\[[xX]\\]", "[ ]").replaceAll("\\s*✅\\s*\\d{4}-\\d{2}-\\d{2}", ""); Store.write(f, String.join("\n", L)); break; }
@@ -704,7 +706,7 @@ jobs:
                   String t = txt == null ? "" : txt.replace('\n', ' ').trim();
                   if (t.isEmpty()) return;
                   t = t + (spri < 4 ? " p" + spri : "") + (sdate != null ? " 📅 " + sdate : "") + (sdate != null && stime != null ? " ⏰ " + stime : "");
-                  File f = tf(); String[] L = Store.read(f).split("\n", -1); int k = lineIdx(L);
+                  File f = tf(); String[] L = fileLines(); int k = lineIdx(L);
                   if (k < 0) { Toast.makeText(this, "Görev bulunamadı (değişmiş olabilir)", Toast.LENGTH_SHORT).show(); return; }
                   int base = Store.indent(line), last = k; String lead = null;
                   for (int j = k + 1; j < L.length; j++) {
@@ -715,9 +717,8 @@ jobs:
                       last = j; if (d == base + 1 && lead == null) lead = s.replaceFirst("^(\\s*).*$", "$1");
                   }
                   if (lead == null) lead = line.replaceFirst("^(\\s*).*$", "$1") + "  ";
-                  java.util.List<String> o = new java.util.ArrayList<>(java.util.Arrays.asList(L));
-                  o.add(last + 1, lead + "- [ ] " + t);
-                  Store.write(f, String.join("\n", o));
+                  if (gv()) Store.gvOp(this, file.substring(3), "ins", L[last], lead + "- [ ] " + t);
+                  else { java.util.List<String> o = new java.util.ArrayList<>(java.util.Arrays.asList(L)); o.add(last + 1, lead + "- [ ] " + t); Store.write(f, String.join("\n", o)); }
                   drawSubs(); Store.updateAll(this);
               }
 
@@ -866,6 +867,7 @@ jobs:
               }
 
               boolean write(String repl) {
+                  if (gv()) return Store.gvOp(this, file.substring(3), "rep", line, repl);
                   File f = tf();
                   String[] L = Store.read(f).split("\n", -1);
                   for (int i = 0; i < L.length; i++) if (L[i].equals(line)) {
@@ -1995,6 +1997,7 @@ jobs:
                                   android.content.SharedPreferences gsp = c.getSharedPreferences("n", Context.MODE_PRIVATE);
                                   if (!hasCache) { st.title = "Görevler henüz alınmadı"; st.snip = "Notlarım'ı bir kez aç (yeni sürüm görevleri buraya gönderir)"; }
                                   else { st.title = ""; st.snip = "Güncellendi " + new java.text.SimpleDateFormat("d MMM HH:mm", new java.util.Locale("tr")).format(new java.util.Date(gsp.getLong("gvAt", 0))) + " · " + gsp.getInt("gvN", 0) + " görev notu · " + ts.size() + " görev"; }
+                                  try { st.snip += " · v" + c.getPackageManager().getPackageInfo(c.getPackageName(), 0).versionName; } catch (Exception e) { }
                                   out.add(st);
                               }
                           } else {
@@ -2155,7 +2158,7 @@ jobs:
                           if ("__stat".equals(r.tid)) { v.setViewVisibility(R.id.k_chk, View.INVISIBLE); v.setInt(R.id.k_sub, "setMaxLines", 3); v.setTextColor(R.id.k_sub, dark ? 0xFF9D968F : 0xFF8A8A8A); v.setTextViewTextSize(R.id.k_sub, TypedValue.COMPLEX_UNIT_SP, 11.5f * sc); if (r.title.isEmpty()) v.setViewVisibility(R.id.k_text, View.GONE); }
                           else { v.setViewVisibility(R.id.k_chk, View.VISIBLE); v.setViewVisibility(R.id.k_text, View.VISIBLE); }
                           if (r.path != null) fill.putExtra("path", r.path).putExtra("direct", true);
-                          if (r.file != null && r.line != null && !r.file.startsWith("gv:")) fill.putExtra("op", "tsheet").putExtra("file", r.file).putExtra("line", r.line);
+                          if (r.file != null && r.line != null) fill.putExtra("op", "tsheet").putExtra("file", r.file).putExtra("line", r.line);
                           v.setOnClickFillInIntent(R.id.k_body, fill);
                           Intent tk = new Intent().putExtra("op", "tick").putExtra("file", r.file).putExtra("tid", r.tid).putExtra("line", r.line);
                           v.setOnClickFillInIntent(R.id.k_chk, tk);
@@ -4838,6 +4841,38 @@ jobs:
               static synchronized String gvTake(Context c) {
                   android.content.SharedPreferences sp = c.getSharedPreferences("n", Context.MODE_PRIVATE);
                   String q = sp.getString("gvq", "[]"); sp.edit().putString("gvq", "[]").apply(); return q;
+              }
+              static synchronized String gvBody(Context c, String id) {
+                  org.json.JSONArray a = gvRead(c); if (a == null) return "";
+                  for (int i = 0; i < a.length(); i++) { org.json.JSONObject o = a.optJSONObject(i); if (o != null && o.optString("id").equals(id)) return o.optString("body", ""); }
+                  return "";
+              }
+              static synchronized String gvTitle(Context c, String id) {
+                  org.json.JSONArray a = gvRead(c); if (a == null) return "";
+                  for (int i = 0; i < a.length(); i++) { org.json.JSONObject o = a.optJSONObject(i); if (o != null && o.optString("id").equals(id)) return o.optString("title", ""); }
+                  return "";
+              }
+              /** Önbellekteki notta satır değiştir/sil (nw == null) ya da bir satırın altına ekle; aynı işlemi uygulamanın nota işlemesi için kuyruğa yazar. */
+              static synchronized boolean gvOp(Context c, String id, String op, String a1, String a2) {
+                  org.json.JSONArray arr = gvRead(c); if (arr == null) return false;
+                  try {
+                      for (int i = 0; i < arr.length(); i++) {
+                          org.json.JSONObject o = arr.getJSONObject(i); if (!o.optString("id").equals(id)) continue;
+                          java.util.List<String> B = new java.util.ArrayList<>(java.util.Arrays.asList(o.optString("body", "").split("\n", -1)));
+                          int k = B.indexOf(a1); if (k < 0) return false;
+                          org.json.JSONObject q1 = new org.json.JSONObject().put("id", id).put("op", op);
+                          if (op.equals("rep")) { if (a2 == null) B.remove(k); else B.set(k, a2); q1.put("old", a1); if (a2 != null) q1.put("nw", a2); }
+                          else if (op.equals("ins")) { B.add(k + 1, a2); q1.put("after", a1).put("text", a2); }
+                          else return false;
+                          o.put("body", String.join("\n", B));
+                          Files.write(gvFile(c).toPath(), arr.toString().getBytes(StandardCharsets.UTF_8));
+                          android.content.SharedPreferences sp = c.getSharedPreferences("n", Context.MODE_PRIVATE);
+                          org.json.JSONArray q = new org.json.JSONArray(sp.getString("gvq", "[]")); q.put(q1);
+                          sp.edit().putString("gvq", q.toString()).apply();
+                          return true;
+                      }
+                  } catch (Exception e) { }
+                  return false;
               }
               static synchronized String gvTick(Context c, String id, String line) {
                   org.json.JSONArray a = gvRead(c); if (a == null) return "Görev bulunamadı";
