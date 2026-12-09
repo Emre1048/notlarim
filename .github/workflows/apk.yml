@@ -4554,6 +4554,14 @@ jobs:
                   String title = r.title, date = r.date, time = r.time, rec = r.rec, file = r.file;
                   int pri = r.pri;
                   if (title.isEmpty()) return false;
+                  if (gvRead(c) != null) {
+                      String ln = "- [ ] " + title + (pri < 4 ? " p" + pri : "") + (date != null ? " 📅 " + date : "") + (date != null && time != null ? " ⏰ " + time : "") + (rec != null ? " ↻ " + rec : "");
+                      String nt = gvAdd(c, ln);
+                      if (nt == null) return false;
+                      String[] dl0 = dueLabel(date, time);
+                      lastMsg = "Görev eklendi → " + nt + (dl0 != null ? " · " + dl0[0] : "") + (pri < 4 ? " · P" + pri : "");
+                      return true;
+                  }
                   String id = Long.toString(System.currentTimeMillis(), 36) + Integer.toString((int) (Math.random() * 1296), 36);
                   String line = "- [ ] " + title + (date != null ? " 📅 " + date : "") + (time != null ? " ⏰ " + time : "") + (rec != null ? " 🔁 " + rec : "")
                           + (pri == 1 ? " 🔺" : pri == 2 ? " ⏫" : pri == 3 ? " 🔼" : "") + " ➕ " + today() + " ^" + id;
@@ -4713,7 +4721,7 @@ jobs:
               static List<Task> tasks(Context c, String src) {
                   List<Task> out = new ArrayList<>();
                   File[] fs = new File(root(c), "Görevler").listFiles();
-                  if (fs == null || gvRead(c) != null) fs = new File[0]; /* Notlarım listeyi verdiyse eski Görevler klasörü okunmaz */
+                  fs = new File[0]; /* eski Görevler klasörü artık okunmuyor: görevler Pano'daki #görev notlarında */ /* Notlarım listeyi verdiyse eski Görevler klasörü okunmaz */
                   if (src == null) src = "";
                   String td = today();
                   Pattern dp = Pattern.compile("📅\\s*(\\d{4}-\\d{2}-\\d{2})"), tp = Pattern.compile("⏰\\s*(\\d{1,2}:\\d{2})");
@@ -4846,6 +4854,23 @@ jobs:
                   org.json.JSONArray a = gvRead(c); if (a == null) return "";
                   for (int i = 0; i < a.length(); i++) { org.json.JSONObject o = a.optJSONObject(i); if (o != null && o.optString("id").equals(id)) return o.optString("body", ""); }
                   return "";
+              }
+              /** Yeni görevi Pano'daki görev notuna ekler (adı "Görevler" olan, yoksa ilk görev notu); uygulama açılınca nota işlenir. */
+              static synchronized String gvAdd(Context c, String line) {
+                  org.json.JSONArray a = gvRead(c); if (a == null || a.length() == 0) return null;
+                  try {
+                      int pick = 0;
+                      for (int i = 0; i < a.length(); i++) if (a.getJSONObject(i).optString("title", "").trim().equalsIgnoreCase("Görevler")) { pick = i; break; }
+                      org.json.JSONObject o = a.getJSONObject(pick);
+                      String b = o.optString("body", "").replaceAll("\\s+$", "");
+                      o.put("body", b + (b.isEmpty() ? "" : "\n") + line);
+                      Files.write(gvFile(c).toPath(), a.toString().getBytes(StandardCharsets.UTF_8));
+                      android.content.SharedPreferences sp = c.getSharedPreferences("n", Context.MODE_PRIVATE);
+                      org.json.JSONArray q = new org.json.JSONArray(sp.getString("gvq", "[]"));
+                      q.put(new org.json.JSONObject().put("id", o.optString("id")).put("op", "add").put("text", line));
+                      sp.edit().putString("gvq", q.toString()).apply();
+                      String t = o.optString("title", ""); return t.isEmpty() ? "görev notu" : t;
+                  } catch (Exception e) { return null; }
               }
               static synchronized String gvTitle(Context c, String id) {
                   org.json.JSONArray a = gvRead(c); if (a == null) return "";
