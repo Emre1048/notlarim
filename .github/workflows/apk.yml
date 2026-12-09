@@ -647,7 +647,8 @@ jobs:
               GradientDrawable ring(int col, boolean fill) {
                   GradientDrawable g = new GradientDrawable(); g.setShape(GradientDrawable.OVAL); g.setStroke((int) dp(2.5f), col); g.setColor(fill ? col : ((col & 0x00FFFFFF) | 0x1F000000)); return g;
               }
-              String[] fileLines() { return Store.read(new File(Store.root(this), file)).split("\n", -1); }
+              File tf() { return file.contains("/") ? new File(Store.root(this), file) : new File(new File(Store.root(this), "Görevler"), file); }
+              String[] fileLines() { return Store.read(tf()).split("\n", -1); }
               int lineIdx(String[] L) { for (int i = 0; i < L.length; i++) if (L[i].equals(line)) return i; return -1; }
               void drawSubs() {
                   subBox.removeAllViews();
@@ -685,7 +686,7 @@ jobs:
               void toggleSub(String s) {
                   if (s.matches("^\\s*[-*+] \\[ \\] .*")) { String m = Store.tick(this, file, null, s); if (m != null && m.startsWith("Görev bulunamadı")) Toast.makeText(this, m, Toast.LENGTH_SHORT).show(); }
                   else {
-                      File f = new File(Store.root(this), file); String[] L = Store.read(f).split("\n", -1);
+                      File f = tf(); String[] L = Store.read(f).split("\n", -1);
                       for (int i = 0; i < L.length; i++) if (L[i].equals(s)) { L[i] = L[i].replaceFirst("\\[[xX]\\]", "[ ]").replaceAll("\\s*✅\\s*\\d{4}-\\d{2}-\\d{2}", ""); Store.write(f, String.join("\n", L)); break; }
                   }
                   drawSubs(); Store.updateAll(this);
@@ -695,7 +696,7 @@ jobs:
                   String t = txt == null ? "" : txt.replace('\n', ' ').trim();
                   if (t.isEmpty()) return;
                   t = t + (spri < 4 ? " p" + spri : "") + (sdate != null ? " 📅 " + sdate : "") + (sdate != null && stime != null ? " ⏰ " + stime : "");
-                  File f = new File(Store.root(this), file); String[] L = Store.read(f).split("\n", -1); int k = lineIdx(L);
+                  File f = tf(); String[] L = Store.read(f).split("\n", -1); int k = lineIdx(L);
                   if (k < 0) { Toast.makeText(this, "Görev bulunamadı (değişmiş olabilir)", Toast.LENGTH_SHORT).show(); return; }
                   int base = Store.indent(line), last = k; String lead = null;
                   for (int j = k + 1; j < L.length; j++) {
@@ -830,7 +831,7 @@ jobs:
 
               static String coreTitle(String l) {
                   String rest = l.replaceFirst("^\\s*[-*+] \\[.\\] ", "");
-                  Matcher m = Pattern.compile("(^|\\s)(p[1-4](?![\\p{L}\\p{N}])|📅|⏰|↻|🔁|<!--)", Pattern.CASE_INSENSITIVE).matcher(rest);
+                  Matcher m = Pattern.compile("(^|\\s)(p[1-4](?![\\p{L}\\p{N}])|📅|⏰|↻|🔁|<!--|➕|✅|\\^[\\w-]+\\s*$)", Pattern.CASE_INSENSITIVE).matcher(rest);
                   return (m.find() ? rest.substring(0, m.start()) : rest).trim();
               }
 
@@ -844,17 +845,20 @@ jobs:
                       rest = old.isEmpty() || ix < 0 ? nt + (rest.isEmpty() ? "" : " " + rest) : rest.substring(0, ix) + nt + rest.substring(ix + old.length());
                   }
                   rest = rest.replaceAll("(?i)(^|\\s)p[1-4](?![\\p{L}\\p{N}])", "$1").replaceAll("\\s*📅\\s?\\d{4}-\\d{2}-\\d{2}", "").replaceAll("\\s*⏰\\s?\\d{1,2}:\\d{2}", "").replaceAll("\\s+$", "");
+                  String suf = "";
+                  Matcher sm = Pattern.compile("((?:\\s+(?:➕|✅)\\s*\\d{4}-\\d{2}-\\d{2})*(?:\\s+\\^[\\w-]+)?)\\s*$").matcher(rest);
+                  if (sm.find() && !sm.group(1).isEmpty()) { suf = sm.group(1); rest = rest.substring(0, sm.start(1)); }
                   /* işaretleyiciler (<!-- -->) ve tekrar (↻ / 🔁) kuyrukta kalsın: yeni belirteçleri onlardan önce koy */
                   int cut = rest.length();
                   Matcher tm = Pattern.compile("\\s*(↻|🔁|<!--)").matcher(rest);
                   if (tm.find()) cut = tm.start();
                   String head = rest.substring(0, cut).replaceAll("\\s+$", ""), tail = rest.substring(cut);
                   String tok = (pri < 4 ? " p" + pri : "") + (date != null ? " 📅 " + date : "") + (date != null && time != null ? " ⏰ " + time : "");
-                  return pre + head + tok + (tail.isEmpty() ? "" : (tail.startsWith(" ") ? "" : " ") + tail);
+                  return pre + head + tok + (tail.isEmpty() ? "" : (tail.startsWith(" ") ? "" : " ") + tail) + suf;
               }
 
               boolean write(String repl) {
-                  File f = new File(Store.root(this), file);
+                  File f = tf();
                   String[] L = Store.read(f).split("\n", -1);
                   for (int i = 0; i < L.length; i++) if (L[i].equals(line)) {
                       if (repl == null) { java.util.List<String> o = new java.util.ArrayList<>(java.util.Arrays.asList(L)); o.remove(i); return Store.write(f, String.join("\n", o)); }
@@ -4723,7 +4727,7 @@ jobs:
                       if (!f.isFile() || !f.getName().endsWith(".md")) continue;
                       if (src.startsWith("Pano/") && !("Pano/" + f.getName()).equals(src + (src.endsWith(".md") ? "" : ".md"))) continue;
                       String raw = read(f); int fe = raw.startsWith("---\n") ? raw.indexOf("\n---", 4) : -1; String fmp = fe > 0 ? raw.substring(0, fe) : "";
-                      if (!(Pattern.compile("(?m)^tags:.*\"(görev|gorev)\"").matcher(fmp).find() || Pattern.compile("(?iu)(^|\\s)#(görev|gorev)(\\s|$)").matcher(raw).find())) continue;
+                      if (!(Pattern.compile("(?imu)^tags:.*[\"'\\[,\\s#](görev|gorev)[\"'\\],\\s]").matcher(fmp).find() || Pattern.compile("(?iu)(^|\\s)#(görev|gorev)(\\s|$)").matcher(raw).find())) continue;
                       String ft = fmTitle(raw); String nt = (ft != null && !ft.isEmpty() ? ft : f.getName().replaceAll("\\.md$", "")).replaceAll("(?iu)\\s*#(görev|gorev)\\b", "").trim();
                       String[] LL = stripFm(raw).split("\n");
                       List<Task> pft = new ArrayList<>(); Task[] stk = new Task[32];
