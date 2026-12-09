@@ -3791,6 +3791,7 @@ jobs:
           public class Store {
               static final Locale TR = new Locale("tr", "TR");
 
+              static String lastErr;
               static boolean noAccess() { return android.os.Build.VERSION.SDK_INT >= 30 && !Environment.isExternalStorageManager(); }
               /** Kaydedilemezse: dosya izni kapalıysa doğrudan izin ekranını, değilse uygulamayı açar. */
               static void permFix(Context c) {
@@ -3800,7 +3801,7 @@ jobs:
                           try { c.startActivity(new android.content.Intent(android.provider.Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, android.net.Uri.parse("package:" + c.getPackageName())).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)); }
                           catch (Exception e) { c.startActivity(new android.content.Intent(android.provider.Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)); }
                       } else {
-                          android.widget.Toast.makeText(c, "Kaydedilemedi: klasör yazılamıyor (" + root(c).getAbsolutePath() + ")", android.widget.Toast.LENGTH_LONG).show();
+                          android.widget.Toast.makeText(c, lastErr != null ? lastErr : "Kaydedilemedi (" + root(c).getAbsolutePath() + ")", android.widget.Toast.LENGTH_LONG).show(); lastErr = null;
                           c.startActivity(new android.content.Intent(c, MainActivity.class).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK));
                       }
                   } catch (Exception e) { }
@@ -4563,7 +4564,7 @@ jobs:
 
               /** Widget'tan görev ekler. */
               static boolean addTask(Context c, String text) {
-                  lastMsg = null;
+                  lastMsg = null; lastErr = null;
                   TP r = parseTask(c, text);
                   String title = r.title, date = r.date, time = r.time, rec = r.rec, file = r.file;
                   int pri = r.pri;
@@ -4871,7 +4872,7 @@ jobs:
               }
               /** Yeni görevi Pano'daki görev notuna ekler (adı "Görevler" olan, yoksa ilk görev notu); uygulama açılınca nota işlenir. */
               static synchronized String gvAdd(Context c, String line) {
-                  org.json.JSONArray a = gvRead(c); if (a == null || a.length() == 0) return null;
+                  org.json.JSONArray a = gvRead(c); if (a == null || a.length() == 0) { lastErr = "Görev eklenemedi: açık bir #görev notu yok. “Görevler” notun arşivdeyse arşivden çıkar, sonra Notlarım'ı bir kez aç"; return null; }
                   try {
                       int pick = 0;
                       for (int i = 0; i < a.length(); i++) if (a.getJSONObject(i).optString("title", "").trim().equalsIgnoreCase("Görevler")) { pick = i; break; }
