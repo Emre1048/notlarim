@@ -1966,7 +1966,7 @@ jobs:
                               java.util.Collections.sort(ts, gk.thenComparing(key));
                               String last = null;
                               boolean anyPano = false; for (Store.Task t : ts) if (t.file != null && t.file.startsWith("Pano/")) anyPano = true;
-                              if (!anyPano && Store.gvRead(c) == null && (src.isEmpty() || src.equals("*"))) { Row dg = new Row(); dg.title = "Pano görevleri bulunamadı"; dg.snip = Store.gorevDiag(c); dg.big = ""; dg.pri = 4; dg.tab = "pano"; dg.tid = "__perm"; out.add(dg); }
+                              boolean hasCache = Store.gvRead(c) != null;
                               for (Store.Task t : ts) {
                                   String g = gm.equals("pri") ? (t.pri < 4 ? "Öncelik " + t.pri : "Önceliksiz") : gm.equals("proj") ? pj(t) : gm.equals("date") ? dgroup(t, td) : null;
                                   if (g != null && !g.equals(last)) { Row h = new Row(); h.head = true; h.title = g; h.tab = "gorevler"; out.add(h); last = g; }
@@ -1989,6 +1989,13 @@ jobs:
                                       sr.big = ""; sr.tab = r.tab; sr.path = r.path; sr.file = sk.file; sr.tid = sk.id; sr.line = sk.raw;
                                       out.add(sr);
                                   }
+                              }
+                              {
+                                  Row st = new Row(); st.tid = "__stat"; st.tab = "pano"; st.big = ""; st.pri = 4;
+                                  android.content.SharedPreferences gsp = c.getSharedPreferences("n", Context.MODE_PRIVATE);
+                                  if (!hasCache) { st.title = "Görevler henüz alınmadı"; st.snip = "Notlarım'ı bir kez aç (yeni sürüm görevleri buraya gönderir)"; }
+                                  else { st.title = ""; st.snip = "Güncellendi " + new java.text.SimpleDateFormat("d MMM HH:mm", new java.util.Locale("tr")).format(new java.util.Date(gsp.getLong("gvAt", 0))) + " · " + gsp.getInt("gvN", 0) + " görev notu · " + ts.size() + " görev"; }
+                                  out.add(st);
                               }
                           } else {
                               q = c.getSharedPreferences("n", Context.MODE_PRIVATE).getString("q", "");
@@ -2145,6 +2152,8 @@ jobs:
                               v.setTextViewText(R.id.k_proj, "");
                           }
                           if ("__perm".equals(r.tid)) { fill.putExtra("op", "perm"); v.setInt(R.id.k_sub, "setMaxLines", 4); }
+                          if ("__stat".equals(r.tid)) { v.setViewVisibility(R.id.k_chk, View.INVISIBLE); v.setInt(R.id.k_sub, "setMaxLines", 3); v.setTextColor(R.id.k_sub, dark ? 0xFF9D968F : 0xFF8A8A8A); v.setTextViewTextSize(R.id.k_sub, TypedValue.COMPLEX_UNIT_SP, 11.5f * sc); if (r.title.isEmpty()) v.setViewVisibility(R.id.k_text, View.GONE); }
+                          else { v.setViewVisibility(R.id.k_chk, View.VISIBLE); v.setViewVisibility(R.id.k_text, View.VISIBLE); }
                           if (r.path != null) fill.putExtra("path", r.path).putExtra("direct", true);
                           if (r.file != null && r.line != null && !r.file.startsWith("gv:")) fill.putExtra("op", "tsheet").putExtra("file", r.file).putExtra("line", r.line);
                           v.setOnClickFillInIntent(R.id.k_body, fill);
@@ -4701,7 +4710,7 @@ jobs:
               static List<Task> tasks(Context c, String src) {
                   List<Task> out = new ArrayList<>();
                   File[] fs = new File(root(c), "Görevler").listFiles();
-                  if (fs == null) fs = new File[0];
+                  if (fs == null || gvRead(c) != null) fs = new File[0]; /* Notlarım listeyi verdiyse eski Görevler klasörü okunmaz */
                   if (src == null) src = "";
                   String td = today();
                   Pattern dp = Pattern.compile("📅\\s*(\\d{4}-\\d{2}-\\d{2})"), tp = Pattern.compile("⏰\\s*(\\d{1,2}:\\d{2})");
@@ -4824,7 +4833,7 @@ jobs:
                   try { return new org.json.JSONArray(new String(Files.readAllBytes(f.toPath()), StandardCharsets.UTF_8)); } catch (Exception e) { return null; }
               }
               static synchronized void gvWrite(Context c, String j) {
-                  try { Files.write(gvFile(c).toPath(), j.getBytes(StandardCharsets.UTF_8)); } catch (Exception e) { }
+                  try { Files.write(gvFile(c).toPath(), j.getBytes(StandardCharsets.UTF_8)); int n = 0; try { n = new org.json.JSONArray(j).length(); } catch (Exception e) { } c.getSharedPreferences("n", Context.MODE_PRIVATE).edit().putLong("gvAt", System.currentTimeMillis()).putInt("gvN", n).apply(); } catch (Exception e) { }
               }
               static synchronized String gvTake(Context c) {
                   android.content.SharedPreferences sp = c.getSharedPreferences("n", Context.MODE_PRIVATE);
