@@ -3774,7 +3774,8 @@ jobs:
               }
 
               static String read(File f) {
-                  try { return new String(Files.readAllBytes(f.toPath()), StandardCharsets.UTF_8); } catch (Exception e) { return ""; }
+                  /* BOM ve Windows satır sonları (Drive/Obsidian) tek biçime: yoksa maddeler ve etiketler tanınmaz */
+                  try { String t = new String(Files.readAllBytes(f.toPath()), StandardCharsets.UTF_8); if (t.startsWith("\uFEFF")) t = t.substring(1); return t.indexOf('\r') >= 0 ? t.replace("\r\n", "\n").replace('\r', '\n') : t; } catch (Exception e) { return ""; }
               }
 
               static boolean write(File f, String text) {
@@ -4727,7 +4728,7 @@ jobs:
                       if (!f.isFile() || !f.getName().endsWith(".md")) continue;
                       if (src.startsWith("Pano/") && !("Pano/" + f.getName()).equals(src + (src.endsWith(".md") ? "" : ".md"))) continue;
                       String raw = read(f); int fe = raw.startsWith("---\n") ? raw.indexOf("\n---", 4) : -1; String fmp = fe > 0 ? raw.substring(0, fe) : "";
-                      if (!(Pattern.compile("(?imu)^tags:.*[\"'\\[,\\s#](görev|gorev)[\"'\\],\\s]").matcher(fmp).find() || Pattern.compile("(?iu)(^|\\s)#(görev|gorev)(\\s|$)").matcher(raw).find())) continue;
+                      if (!isGorevNote(raw)) continue;
                       String ft = fmTitle(raw); String nt = (ft != null && !ft.isEmpty() ? ft : f.getName().replaceAll("\\.md$", "")).replaceAll("(?iu)\\s*#(görev|gorev)\\b", "").trim();
                       String[] LL = stripFm(raw).split("\n");
                       List<Task> pft = new ArrayList<>(); Task[] stk = new Task[32];
@@ -4763,6 +4764,30 @@ jobs:
               }
 
               /** Alt görevleri, görünen üst görevin altına toplar; üstü görünmüyorsa kendi başına kalır. */
+              /** Pano uygulamasıyla aynı kural: front matter'daki tags (satır içi ya da alt alta liste) ya da gövdede #görev. */
+              static boolean isGorevNote(String raw) {
+                  if (raw == null) return false;
+                  if (raw.startsWith("---\n")) {
+                      int e = raw.indexOf("\n---", 4);
+                      if (e > 0) {
+                          boolean inTags = false;
+                          for (String l : raw.substring(4, e).split("\n")) {
+                              Matcher km = Pattern.compile("^([\\w\\-ğüşöçıİ]+):\\s*(.*)$").matcher(l);
+                              String v;
+                              if (km.matches()) { inTags = km.group(1).equals("tags"); v = km.group(2); }
+                              else if (inTags && l.matches("^\\s+-\\s*.*$")) v = l.replaceFirst("^\\s+-\\s*", "");
+                              else continue;
+                              if (!inTags) continue;
+                              for (String t : v.replaceAll("[\\[\\]]", "").split(",")) {
+                                  String x = t.trim().replaceAll("^[\"'#]+|[\"']+$", "").toLowerCase(TR);
+                                  if (x.equals("görev") || x.equals("gorev")) return true;
+                              }
+                          }
+                      }
+                  }
+                  return Pattern.compile("(?iu)(^|\\s)#(görev|gorev)(?![\\p{L}\\p{N}_])").matcher(raw).find();
+              }
+
               static void nestTasks(List<Task> ft, List<Task> out) {
                   for (Task t : ft) {
                       Task top = null;
