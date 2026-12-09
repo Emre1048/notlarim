@@ -4654,7 +4654,7 @@ jobs:
                       if (!(Pattern.compile("(?m)^tags:.*\"(görev|gorev)\"").matcher(fmp).find() || Pattern.compile("(?iu)(^|\\s)#(görev|gorev)(\\s|$)").matcher(raw).find())) continue;
                       String ft = fmTitle(raw); String nt = (ft != null && !ft.isEmpty() ? ft : f.getName().replaceAll("\\.md$", "")).replaceAll("(?iu)\\s*#(görev|gorev)\\b", "").trim();
                       String[] LL = stripFm(raw).split("\n");
-                      List<Task> ft = new ArrayList<>(); Task[] stk = new Task[32];
+                      List<Task> pft = new ArrayList<>(); Task[] stk = new Task[32];
                       for (int li = 0; li < LL.length; li++) {
                           String l = LL[li];
                           if (!l.matches("^\\s*[-*+] \\[ \\] .*")) {
@@ -4674,9 +4674,9 @@ jobs:
                                 if (dj <= ind) break;
                                 if (dj == ind + 1) { k.subAll++; if (LL[j].matches("^\\s*[-*+] \\[[xX]\\] .*")) k.subDone++; }
                             } }
-                          ft.add(k);
+                          pft.add(k);
                       }
-                      nestTasks(ft, out);
+                      nestTasks(pft, out);
                   }
                   Collections.sort(out, (a, b) -> {
                       int x = a.date.compareTo(b.date); if (x != 0) return x;
