@@ -689,6 +689,9 @@ jobs:
                   Matcher dm = Pattern.compile("📅\\s?(\\d{4}-\\d{2}-\\d{2})").matcher(s), tm = Pattern.compile("⏰\\s?(\\d{1,2}:\\d{2})").matcher(s);
                   String[] dlb = dm.find() ? Store.dueLabel(dm.group(1), tm.find() ? tm.group(1) : null) : null;
                   if (dlb != null) { TextView x = new TextView(this); x.setText(dlb[0]); x.setTextSize(12); x.setTextColor(Color.parseColor(dlb[1])); r.addView(x); }
+                  TextView go = new TextView(this); go.setText("›"); go.setTextSize(20); go.setTextColor(0xFFB0B0B0); go.setPadding((int) dp(10), 0, (int) dp(2), 0); r.addView(go);
+                  /* alt göreve dokununca panel o görevle yenilenir (onun da alt görevleri, tarihi, önceliği) */
+                  r.setOnClickListener(v -> { save(false); startActivity(new Intent(this, TaskSheetActivity.class).putExtra("file", file).putExtra("line", s).putExtra("path", path).addFlags(Intent.FLAG_ACTIVITY_NO_ANIMATION)); finish(); overridePendingTransition(0, 0); });
                   return r;
               }
               void toggleSub(String s) {
