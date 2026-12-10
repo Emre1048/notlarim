@@ -103,6 +103,10 @@ jobs:
                 <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
                 <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_smartadd_info" />
               </receiver>
+              <receiver android:name=".VoiceWidget" android:exported="false" android:label="Notlarım: Sesli not">
+                <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
+                <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_voice_info" />
+              </receiver>
               <receiver android:name=".SmartSearchWidget" android:exported="false" android:label="Notlarım: Ara">
                 <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
                 <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_smartsearch_info" />
@@ -1522,6 +1526,11 @@ jobs:
                   chips = new LinearLayout(this); chips.setOrientation(LinearLayout.HORIZONTAL);
                   hs.addView(chips);
                   row.addView(hs, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1));
+                  TextView mic = new TextView(this); mic.setText("🎤"); mic.setTextSize(20); mic.setGravity(Gravity.CENTER);
+                  mic.setBackground(round(Color.parseColor("#F2F2F2"), 16)); mic.setContentDescription("Sesli yaz");
+                  LinearLayout.LayoutParams ml = new LinearLayout.LayoutParams(px(52), px(52)); ml.leftMargin = px(6);
+                  row.addView(mic, ml);
+                  mic.setOnClickListener(v -> voice());
                   cam = new TextView(this); cam.setText("📷"); cam.setTextSize(20); cam.setGravity(Gravity.CENTER);
                   cam.setBackground(round(Color.parseColor("#F2F2F2"), 16));
                   LinearLayout.LayoutParams cl = new LinearLayout.LayoutParams(px(52), px(52)); cl.leftMargin = px(6);
@@ -1561,6 +1570,40 @@ jobs:
                   ed.setOnEditorActionListener((v, id, e) -> { if (id == EditorInfo.IME_ACTION_DONE || id == EditorInfo.IME_ACTION_SEARCH) { go(); return true; } return false; });
                   // hızlı arama her açılışta boş başlar
                   ed.requestFocus();
+                  if (getIntent().getBooleanExtra("voice", false)) h.postDelayed(this::voice, 250);
+              }
+
+              /** 🎤 telefonun ses tanıması; söylenen yazı kutusuna eklenir (nereye gideceği altta görünür, ➤ ile gönderirsin) */
+              void voice() {
+                  try {
+                      Intent vi = new Intent(android.speech.RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
+                      vi.putExtra(android.speech.RecognizerIntent.EXTRA_LANGUAGE_MODEL, android.speech.RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);
+                      vi.putExtra(android.speech.RecognizerIntent.EXTRA_LANGUAGE, "tr-TR");
+                      vi.putExtra(android.speech.RecognizerIntent.EXTRA_PROMPT, "Konuş… (ör. #kitap Dune Herbert)");
+                      startActivityForResult(vi, 78);
+                  } catch (Exception e) { android.widget.Toast.makeText(this, "Bu telefonda ses tanıma yok", android.widget.Toast.LENGTH_SHORT).show(); }
+              }
+
+              @Override
+              protected void onActivityResult(int req, int res, Intent data) {
+                  super.onActivityResult(req, res, data);
+                  if (req != 78 || res != RESULT_OK || data == null) { if (req == 78 && getIntent().getBooleanExtra("voice", false) && ed.getText().toString().trim().isEmpty()) finish(); return; }
+                  java.util.ArrayList<String> rs = data.getStringArrayListExtra(android.speech.RecognizerIntent.EXTRA_RESULTS);
+                  if (rs == null || rs.isEmpty()) return;
+                  String t = voiceShape(rs.get(0));
+                  String cur = ed.getText().toString();
+                  ed.setText(cur.trim().isEmpty() ? t : cur.replaceAll("\\s+$", "") + " " + t);
+                  ed.setSelection(ed.getText().length());
+              }
+
+              /** ilk kelime "kitap", "yemek", "görev", "doğum günü"… ise etikete çevirir */
+              static String voiceShape(String t) {
+                  String s = t.trim(), l = s.toLowerCase(TRL);
+                  String[][] M = {{"doğum günü", "@doğumgünü"}, {"geri sayım", "@gerisayım"}, {"yıl dönümü", "@yıldönümü"}, {"yıldönümü", "@yıldönümü"}, {"gün sayacı", "@günsayacı"},
+                      {"kitap", "#kitap"}, {"film", "#film"}, {"dizi", "#film"}, {"yer", "#yerler"}, {"müzik", "#müzik"}, {"şarkı", "#müzik"}, {"tarif", "#tarif"},
+                      {"yemek", "#yemek"}, {"spor", "#spor"}, {"kilo", "#kilo"}, {"ölçü", "#ölçü"}, {"görev", "- [ ]"}, {"hatırlat", "- [ ]"}};
+                  for (String[] m : M) if (l.equals(m[0]) || l.startsWith(m[0] + " ")) { String rest = s.substring(m[0].length()).trim(); rest = rest.replaceAll("(?i)\\s+(yazarı|yazar|yönetmeni|sanatçısı|şehri)\\s+", " — "); return m[1] + " " + rest; }
+                  return s;
               }
 
               void sugHide() { if (sugSc != null) { sugSc.setVisibility(View.GONE); sugs.removeAllViews(); } }
@@ -3783,6 +3826,29 @@ jobs:
               }
           }
           EOF_NOTLARIM
+          cat > "app/src/main/java/com/emre/notlarim/VoiceWidget.java" <<'EOF_NOTLARIM'
+          package com.emre.notlarim;
+
+          import android.app.PendingIntent;
+          import android.appwidget.AppWidgetManager;
+          import android.appwidget.AppWidgetProvider;
+          import android.content.Context;
+          import android.content.Intent;
+          import android.widget.RemoteViews;
+
+          /** 🎤 Sadece sesli not: dokun → konuş → hızlı ekle penceresinde yazı + nereye gideceği → ➤ */
+          public class VoiceWidget extends AppWidgetProvider {
+              @Override
+              public void onUpdate(Context c, AppWidgetManager m, int[] ids) {
+                  RemoteViews v = new RemoteViews(c.getPackageName(), R.layout.widget_icon);
+                  v.setImageViewResource(R.id.i_icon, R.drawable.ic_ses);
+                  v.setTextViewText(R.id.i_label, "Sesli");
+                  Intent i = new Intent(c, InputActivity.class).putExtra("mode", "oto").putExtra("voice", true).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK);
+                  v.setOnClickPendingIntent(R.id.i_root, PendingIntent.getActivity(c, 43, i, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE));
+                  for (int id : ids) m.updateAppWidget(id, v);
+              }
+          }
+          EOF_NOTLARIM
           cat > "app/src/main/java/com/emre/notlarim/SmartSearchWidget.java" <<'EOF_NOTLARIM'
           package com.emre.notlarim;
 
@@ -5610,6 +5676,13 @@ jobs:
             <path android:fillColor="#FFFFFF" android:pathData="M44,41.2l1.1,2.3 2.5,0.4 -1.8,1.7 0.4,2.5 -2.2,-1.2 -2.2,1.2 0.4,-2.5 -1.8,-1.7 2.5,-0.4z"/>
           </vector>
           EOF_NOTLARIM
+          cat > "app/src/main/res/drawable/ic_ses.xml" <<'EOF_NOTLARIM'
+          <vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="56dp" android:height="56dp" android:viewportWidth="56" android:viewportHeight="56">
+            <path android:fillColor="#E9E6EE" android:pathData="M16,2h24a14,14 0 0 1 14,14v24a14,14 0 0 1 -14,14H16A14,14 0 0 1 2,40V16A14,14 0 0 1 16,2z"/>
+            <path android:fillColor="#DC4C3E" android:pathData="M28,12a6,6 0 0 1 6,6v10a6,6 0 0 1 -12,0V18a6,6 0 0 1 6,-6z"/>
+            <path android:strokeColor="#3D4A63" android:strokeWidth="3.2" android:strokeLineCap="round" android:pathData="M18,27a10,10 0 0 0 20,0M28,37v6"/>
+          </vector>
+          EOF_NOTLARIM
           cat > "app/src/main/res/drawable/ic_fg.xml" <<'EOF_NOTLARIM'
           <vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
             <path android:fillColor="#FFFFFF" android:pathData="M38,30h32a4,4 0 0 1 4,4v40a4,4 0 0 1 -4,4h-32a4,4 0 0 1 -4,-4v-40a4,4 0 0 1 4,-4z"/>
@@ -5961,6 +6034,7 @@ jobs:
             <string name="w_kalan">Bugün kalan alışkanlıklar: yaptıkça listeden kalkar</string>
             <string name="w_counters">Doğum günü, yıldönümü ve geri sayım sayaçları</string>
             <string name="w_smartadd">Akıllı ekle: yazdığın şeyi doğru yere koyar</string>
+            <string name="w_voice">Sesli not: dokun, konuş, doğru yere gitsin</string>
             <string name="w_smartsearch">Akıllı ara: yazdıkça tüm notlarda sonuç</string>
           </resources>
           EOF_NOTLARIM
@@ -6039,6 +6113,11 @@ jobs:
           <appwidget-provider xmlns:android="http://schemas.android.com/apk/res/android" android:minWidth="40dp" android:minHeight="40dp"
               android:targetCellWidth="1" android:targetCellHeight="1" android:resizeMode="none" android:widgetCategory="home_screen"
               android:initialLayout="@layout/widget_icon" android:updatePeriodMillis="0" android:description="@string/w_smartadd"/>
+          EOF_NOTLARIM
+          cat > "app/src/main/res/xml/widget_voice_info.xml" <<'EOF_NOTLARIM'
+          <appwidget-provider xmlns:android="http://schemas.android.com/apk/res/android" android:minWidth="40dp" android:minHeight="40dp"
+              android:targetCellWidth="1" android:targetCellHeight="1" android:resizeMode="none" android:widgetCategory="home_screen"
+              android:initialLayout="@layout/widget_icon" android:updatePeriodMillis="0" android:description="@string/w_voice"/>
           EOF_NOTLARIM
           cat > "app/src/main/res/xml/widget_smartsearch_info.xml" <<'EOF_NOTLARIM'
           <appwidget-provider xmlns:android="http://schemas.android.com/apk/res/android" android:minWidth="40dp" android:minHeight="40dp"
