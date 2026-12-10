@@ -2406,6 +2406,11 @@ jobs:
 
               @Override
               protected void onActivityResult(int req, int res, Intent data) {
+                  if (req == 77) {
+                      String vt = "";
+                      if (res == RESULT_OK && data != null) { java.util.ArrayList<String> rs = data.getStringArrayListExtra(android.speech.RecognizerIntent.EXTRA_RESULTS); if (rs != null && !rs.isEmpty()) vt = rs.get(0); }
+                      if (web != null) web.evaluateJavascript("window.__voiceResult&&window.__voiceResult(" + JSONObject.quote(vt) + ")", null);
+                  }
                   if (req == 7 && fileCb != null) {
                       Uri[] r = null;
                       if (res == RESULT_OK && data != null) {
@@ -2455,6 +2460,20 @@ jobs:
                       if (!on) liveF().delete(); else liveCheck(true);
                   }
                   @JavascriptInterface public void liveCheckNow() { liveCheck(true); }
+                  /** 🎤 Sesli ekleme: telefonun ses tanıması (tr-TR); sonuç window.__voiceResult(metin) ile döner. */
+                  @JavascriptInterface public void voiceStart() {
+                      runOnUiThread(() -> {
+                          try {
+                              Intent vi = new Intent(android.speech.RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
+                              vi.putExtra(android.speech.RecognizerIntent.EXTRA_LANGUAGE_MODEL, android.speech.RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);
+                              vi.putExtra(android.speech.RecognizerIntent.EXTRA_LANGUAGE, "tr-TR");
+                              vi.putExtra(android.speech.RecognizerIntent.EXTRA_PROMPT, "Konuş… (ör. kitap Dune Herbert, yarın 10'da diş randevusu)");
+                              startActivityForResult(vi, 77);
+                          } catch (Exception e) {
+                              if (web != null) web.evaluateJavascript("window.__voiceResult&&window.__voiceResult('',1)", null);
+                          }
+                      });
+                  }
                   @JavascriptInterface public void gvCache(String j) { Store.gvWrite(MainActivity.this, j); Store.updateAll(MainActivity.this); }
                   @JavascriptInterface public String gvTake() { return Store.gvTake(MainActivity.this); }
                   @JavascriptInterface public void liveTick() { liveCheck(false); }
