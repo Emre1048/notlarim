@@ -1646,8 +1646,8 @@ jobs:
                       if (mode.equals("oto")) { Store.Route r = Store.route(this, t, idx); lbl = "→ " + r.label; task = r.mode.equals("gorev"); }
                       else if (mode.equals("gorev")) { lbl = "→ " + Store.taskLabel(Store.parseTask(this, t.split("\n")[0])); task = true; }
                       else { lbl = mode.equals("gunluk") ? "→ Günlük · yeni giriş" : mode.equals("defter") ? "→ Defter · bugünün sayfası" : (t.trim().startsWith("@") ? "→ " + Store.describe(this, "not", t.trim(), idx, null).label : "→ Pano · yeni not"); task = false; }
-                      final boolean tk = task;
-                      h.post(() -> { if (my != gen) return; prev.setText(lbl); prev.setTextColor(ACC); tokens.setVisibility(tk ? View.VISIBLE : View.GONE); });
+                      final boolean tk = task; final String lb2 = lbl + Store.hint(t);
+                      h.post(() -> { if (my != gen) return; prev.setText(lb2); prev.setTextColor(ACC); tokens.setVisibility(tk ? View.VISIBLE : View.GONE); });
                   }).start();
               }
 
@@ -4691,6 +4691,23 @@ jobs:
                   if (text.matches("(?s)^\\s*-\\s\\[\\s?\\]\\s.*") || tp.pri < 4)
                       return describe(c, "gorev", text.replaceFirst("^\\s*-\\s\\[\\s?\\]\\s", ""), idx, null);
                   return describe(c, "not", text, idx, null);
+              }
+
+              /** Sayaç / kart / sağlık etiketleri için soru ipucu (Pano'daki sabit soru satırının aynısı). */
+              static String hint(String t) {
+                  String s = t == null ? "" : t.toLowerCase(new Locale("tr"));
+                  String[][] H = {
+                      {"[#@](doğumgünü|dogumgunu)", "🎂 Kim, Doğum tarihi, Yakınlık, Hediye"},
+                      {"[#@](gerisayım|gerisayim)", "⏳ Ne, Tarih, Not"},
+                      {"[#@](yıldönümü|yildonumu)", "💞 Ne, Tarih, Kiminle"},
+                      {"[#@](günsayacı|gunsayaci)", "📈 Ne, Başlangıç, Hedef gün"},
+                      {"#kart(\\s|$)", "🃏 Ön, Arka  (her satır bir kart)"},
+                      {"#yemek", "❤️ Ne yedin  ·  bugünün Sağlık notuna"},
+                      {"#spor", "❤️ Bölge, kg, tekrar  ·  ör. önkol 10kg 80"},
+                      {"#kilo", "❤️ kg  ·  ör. 91,4"},
+                      {"#(ölçü|olcu)", "❤️ Bölge, cm  ·  ör. bel 98 kol 36"}};
+                  for (String[] x : H) if (Pattern.compile(x[0]).matcher(s).find()) return "\n" + x[1];
+                  return "";
               }
 
               static Route describe(Context c, String mode, String text, Idx idx, String page) {
