@@ -1646,7 +1646,7 @@ jobs:
                       if (mode.equals("oto")) { Store.Route r = Store.route(this, t, idx); lbl = "→ " + r.label; task = r.mode.equals("gorev"); }
                       else if (mode.equals("gorev")) { lbl = "→ " + Store.taskLabel(Store.parseTask(this, t.split("\n")[0])); task = true; }
                       else { lbl = mode.equals("gunluk") ? "→ Günlük · yeni giriş" : mode.equals("defter") ? "→ Defter · bugünün sayfası" : (t.trim().startsWith("@") ? "→ " + Store.describe(this, "not", t.trim(), idx, null).label : "→ Pano · yeni not"); task = false; }
-                      final boolean tk = task; final String lb2 = lbl + Store.hint(t);
+                      final boolean tk = task; final String lb2 = lbl + Store.hint(this, t);
                       h.post(() -> { if (my != gen) return; prev.setText(lb2); prev.setTextColor(ACC); tokens.setVisibility(tk ? View.VISIBLE : View.GONE); });
                   }).start();
               }
@@ -4694,6 +4694,30 @@ jobs:
               }
 
               /** Sayaç / kart / sağlık etiketleri için soru ipucu (Pano'daki sabit soru satırının aynısı). */
+              /** Kullanıcının "📐 Şablonlar" notundaki etiket şablonları: `#kahve` · not · Yer, Kahve, Puan · … */
+              static String hint(Context c, String t) {
+                  String b = hint(t);
+                  if (!b.isEmpty()) return b;
+                  try {
+                      String s = t == null ? "" : t.toLowerCase(new Locale("tr"));
+                      File[] fs = new File(root(c), "Pano").listFiles();
+                      if (fs == null) return "";
+                      for (File f : fs) {
+                          if (!f.getName().contains("Şablonlar") || !f.getName().endsWith(".md")) continue;
+                          for (String raw : new String(Files.readAllBytes(f.toPath()), StandardCharsets.UTF_8).split("\n")) {
+                              String[] p = raw.trim().replaceFirst("^[-*+]\\s+", "").split("\\s+·\\s+");
+                              if (p.length < 3) continue;
+                              String tag = p[0].replace("`", "").trim();
+                              if (!tag.startsWith("#") || tag.length() < 2) continue;
+                              String w = tag.substring(1).toLowerCase(new Locale("tr"));
+                              if (Pattern.compile("(^|\\s)[#@]" + Pattern.quote(w) + "(\\s|$)").matcher(s).find())
+                                  return "\n📐 " + p[2].trim() + (p[1].toLowerCase(new Locale("tr")).contains("liste") ? "  ·  liste" : "");
+                          }
+                      }
+                  } catch (Exception e) { }
+                  return "";
+              }
+
               static String hint(String t) {
                   String s = t == null ? "" : t.toLowerCase(new Locale("tr"));
                   String[][] H = {
