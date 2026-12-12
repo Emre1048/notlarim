@@ -1632,8 +1632,31 @@ jobs:
                   if (getIntent().getBooleanExtra("voice", false)) h.postDelayed(this::voice, 250);
               }
 
-              /** 🎤 telefonun ses tanıması; söylenen yazı kutusuna eklenir (nereye gideceği altta görünür, ➤ ile gönderirsin) */
+              /** 🎤 sürekli dinleme: konuştukça yazı kutusuna akar; 5 sn susunca ya da “gönder” deyince onay beklemeden gönderir. Tekrar 🎤 = dur (göndermeden). */
+              VoiceLoop vl; String vPrev = "";
               void voice() {
+                  if (checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) != android.content.pm.PackageManager.PERMISSION_GRANTED) { requestPermissions(new String[]{android.Manifest.permission.RECORD_AUDIO}, 79); return; }
+                  if (android.speech.SpeechRecognizer.isRecognitionAvailable(this)) {
+                      if (vl != null && vl.active()) { vl.stop(false); return; }
+                      if (vl == null) vl = new VoiceLoop(this, new VoiceLoop.Cb() {
+                          public void text(String t) { ed.setText(t); ed.setSelection(ed.getText().length()); }
+                          public void done(String t, boolean send) {
+                              prev.setText(vPrev);
+                              if (t.isEmpty()) { if (getIntent().getBooleanExtra("voice", false) && ed.getText().toString().trim().isEmpty()) finish(); return; }
+                              ed.setText(voiceShape(t)); ed.setSelection(ed.getText().length());
+                              if (send) go();
+                          }
+                          public void error(String m) { android.widget.Toast.makeText(InputActivity.this, m, android.widget.Toast.LENGTH_SHORT).show(); }
+                      });
+                      vPrev = prev.getText().toString(); prev.setText("🔴 Dinliyorum — 5 sn susunca ya da “gönder” deyince kaydeder");
+                      vl.start(ed.getText().toString());
+                      return;
+                  }
+                  voiceOld();
+              }
+              @Override public void onRequestPermissionsResult(int rq, String[] p, int[] g) { super.onRequestPermissionsResult(rq, p, g); if (rq == 79 && g.length > 0 && g[0] == android.content.pm.PackageManager.PERMISSION_GRANTED) voice(); }
+              @Override protected void onDestroy() { if (vl != null) vl.release(); super.onDestroy(); }
+              void voiceOld() {
                   try {
                       Intent vi = new Intent(android.speech.RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
                       vi.putExtra(android.speech.RecognizerIntent.EXTRA_LANGUAGE_MODEL, android.speech.RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);
@@ -5036,10 +5059,10 @@ jobs:
               }
               /** Yeni görevi Pano'daki görev notuna ekler (adı "Görevler" olan, yoksa ilk görev notu); uygulama açılınca nota işlenir. */
               static synchronized String gvAdd(Context c, String line) {
-                  org.json.JSONArray a = gvRead(c); if (a == null || a.length() == 0) { lastErr = "Görev eklenemedi: açık bir #görev notu yok. “Görevler” notun arşivdeyse arşivden çıkar, sonra Notlarım'ı bir kez aç"; return null; }
+                  org.json.JSONArray a = gvRead(c); if (a == null || a.length() == 0) { lastErr = "Görev eklenemedi: “Gelen kutusu” #görev notu bulunamadı. Notlarım'ı bir kez aç (not kendiliğinden oluşur)"; return null; }
                   try {
                       int pick = 0;
-                      for (int i = 0; i < a.length(); i++) if (a.getJSONObject(i).optString("title", "").trim().equalsIgnoreCase("Görevler")) { pick = i; break; }
+                      int pg = -1; for (int i = 0; i < a.length(); i++) { String ti = a.getJSONObject(i).optString("title", "").replaceAll("#\\S+", "").trim().toLowerCase(TR); if (ti.matches("gelen ?kutusu")) { pick = i; pg = i; break; } if (pg < 0 && ti.equals("görevler")) pick = i; }
                       org.json.JSONObject o = a.getJSONObject(pick);
                       String b = o.optString("body", "").replaceAll("\\s+$", "");
                       o.put("body", b + (b.isEmpty() ? "" : "\n") + line);
