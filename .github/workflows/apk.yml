@@ -4,6 +4,7 @@ on:
     paths:
       - 'index.html'
       - '.github/workflows/apk.yml'
+      - 'android/**'
   workflow_dispatch:
 permissions:
   contents: write
