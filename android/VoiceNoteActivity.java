@@ -27,6 +27,17 @@ public class VoiceNoteActivity extends Activity {
     float dp; TextView txt, head, save; final Handler h = new Handler(Looper.getMainLooper());
     android.speech.SpeechRecognizer sr; final StringBuilder all = new StringBuilder(); String part = ""; long last, start; boolean on, saved;
 
+    /** Sesli metni yönlendir: “görev …”, “kitap …” gibi anahtar kelimeler; yoksa ilk kelime(ler) bir notun adıysa “@Not …” (o notun altına ekler). */
+    static String shape(android.content.Context c, String t) {
+        String v = InputActivity.voiceShape(t);
+        if (!v.equals(t.trim())) return v;
+        try {
+            String l = t.trim().toLowerCase(TR), best = null;
+            for (String ti : Store.index(c).pano) { if (ti == null) continue; String x = ti.trim(); if (x.length() < 2) continue; String xl = x.toLowerCase(TR); if (l.startsWith(xl + " ") && (best == null || x.length() > best.length())) best = x; }
+            if (best != null) return "@" + best + " " + t.trim().substring(best.length()).trim();
+        } catch (Throwable e) { }
+        return v;
+    }
     int px(float v) { return Math.round(v * dp); }
     GradientDrawable round(int c, float r) { GradientDrawable g = new GradientDrawable(); g.setColor(c); g.setCornerRadius(px(r)); return g; }
 
@@ -90,7 +101,7 @@ public class VoiceNoteActivity extends Activity {
         saved = true; head.setText("✓ Kaydediliyor…"); save.setAlpha(.4f);
         new Thread(() -> {
             boolean r = false;
-            try { Store.lastMsg = null; r = Store.smartAdd(this, InputActivity.voiceShape(t), Store.index(this)); Store.updateAll(this); Reminders.scheduleAsync(this); } catch (Throwable e) { }
+            try { Store.lastMsg = null; r = Store.smartAdd(this, shape(this, t), Store.index(this)); Store.updateAll(this); Reminders.scheduleAsync(this); } catch (Throwable e) { }
             final boolean ok = r;
             h.post(() -> {
                 Toast.makeText(this, ok ? "✓ " + (Store.lastMsg != null ? Store.lastMsg : "Kaydedildi") : "Kaydedilemedi: dosya izni gerekiyor, uygulamayı bir kez aç", Toast.LENGTH_LONG).show();
