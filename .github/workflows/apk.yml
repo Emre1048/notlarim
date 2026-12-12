@@ -2700,50 +2700,67 @@ jobs:
                   @JavascriptInterface public void voiceStop(boolean send) { runOnUiThread(() -> vEnd(send)); }
                   @JavascriptInterface public boolean voiceLive() { return true; }
                   /* ---- 🧠 offline model: indir, seç, sor ---- */
-                  volatile boolean mDl; volatile long mDone, mTotal; volatile String mErr = "";
+                  /* İndirmeyi Android İndirme Yöneticisi yapar: arka planda sürer, kopunca kendisi yeniden dener, bildirimde ilerleme gösterir. */
                   File mDir() { File[] ds = getExternalFilesDirs(null); File d = null; for (File x : ds) if (x != null) d = x; File m = new File(d == null ? getFilesDir() : d, "model"); m.mkdirs(); return m; }
-                  String mPath() { return getSharedPreferences("n", MODE_PRIVATE).getString("llm_path", ""); }
+                  File mDir0() { File d = getExternalFilesDir(null); File m = new File(d == null ? getFilesDir() : d, "model"); m.mkdirs(); return m; }
+                  android.content.SharedPreferences mSp() { return getSharedPreferences("n", MODE_PRIVATE); }
+                  String mPath() { return mSp().getString("llm_path", ""); }
                   void mScan(File d, JSONArray out) { File[] fs = d == null ? null : d.listFiles(); if (fs == null) return; for (File f : fs) if (f.isFile() && f.getName().endsWith(".litertlm") && f.length() > 50_000_000L) try { out.put(new JSONObject().put("path", f.getAbsolutePath()).put("name", f.getName()).put("size", f.length())); } catch (Exception e) { } }
                   @JavascriptInterface public String llmInfo() {
                       try {
-                          JSONObject o = new JSONObject(); String p = mPath(); File f = new File(p);
+                          JSONObject o = new JSONObject();
+                          boolean dl = false; long done = 0, total = 0; String err = mSp().getString("llm_err", "");
+                          long id = mSp().getLong("llm_dl", -1);
+                          if (id >= 0) {
+                              android.app.DownloadManager dm = (android.app.DownloadManager) getSystemService(DOWNLOAD_SERVICE);
+                              try (android.database.Cursor q = dm.query(new android.app.DownloadManager.Query().setFilterById(id))) {
+                                  if (q != null && q.moveToFirst()) {
+                                      int st = q.getInt(q.getColumnIndexOrThrow(android.app.DownloadManager.COLUMN_STATUS));
+                                      done = q.getLong(q.getColumnIndexOrThrow(android.app.DownloadManager.COLUMN_BYTES_DOWNLOADED_SO_FAR));
+                                      total = q.getLong(q.getColumnIndexOrThrow(android.app.DownloadManager.COLUMN_TOTAL_SIZE_BYTES));
+                                      if (st == android.app.DownloadManager.STATUS_SUCCESSFUL) {
+                                          String lu = q.getString(q.getColumnIndexOrThrow(android.app.DownloadManager.COLUMN_LOCAL_URI));
+                                          String p = lu == null ? "" : Uri.parse(lu).getPath();
+                                          mSp().edit().putString("llm_path", p).putLong("llm_dl", -1).putString("llm_err", "").apply(); err = "";
+                                      } else if (st == android.app.DownloadManager.STATUS_FAILED) {
+                                          int r = q.getInt(q.getColumnIndexOrThrow(android.app.DownloadManager.COLUMN_REASON));
+                                          err = r == android.app.DownloadManager.ERROR_INSUFFICIENT_SPACE ? "yer yetmedi" : r == android.app.DownloadManager.ERROR_HTTP_DATA_ERROR || r == android.app.DownloadManager.ERROR_CANNOT_RESUME ? "bağlantı koptu" : "indirilemedi (" + r + ")";
+                                          mSp().edit().putLong("llm_dl", -1).putString("llm_err", err).apply();
+                                      } else { dl = true; if (st == android.app.DownloadManager.STATUS_PAUSED) err = "bağlantı bekleniyor, kendiliğinden devam edecek"; }
+                                  } else mSp().edit().putLong("llm_dl", -1).apply();
+                              }
+                          }
+                          String p = mPath(); File f = new File(p);
                           boolean ok = !p.isEmpty() && f.isFile() && f.length() > 50_000_000L;
-                          o.put("ready", ok && !mDl).put("path", p).put("name", f.getName()).put("size", ok ? f.length() : 0);
-                          o.put("downloading", mDl).put("done", mDone).put("total", mTotal).put("pct", mTotal > 0 ? (int) (mDone * 100 / mTotal) : 0).put("err", mErr).put("dir", mDir().getAbsolutePath());
-                          JSONArray found = new JSONArray(); mScan(mDir(), found); mScan(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), found); mScan(new File(Store.root(MainActivity.this), "Model"), found);
+                          o.put("ready", ok && !dl).put("path", p).put("name", f.getName()).put("size", ok ? f.length() : 0);
+                          o.put("downloading", dl).put("done", done).put("total", total).put("pct", total > 0 ? (int) (done * 100 / total) : 0).put("err", err).put("dir", mDir().getAbsolutePath());
+                          JSONArray found = new JSONArray(); mScan(mDir(), found); if (!mDir0().equals(mDir())) mScan(mDir0(), found);
+                          mScan(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), found); mScan(new File(Store.root(MainActivity.this), "Model"), found);
                           o.put("found", found); return o.toString();
                       } catch (Exception e) { return "{}"; }
                   }
-                  @JavascriptInterface public void llmUse(String p) { getSharedPreferences("n", MODE_PRIVATE).edit().putString("llm_path", p).apply(); new Thread(Llm::close).start(); }
-                  @JavascriptInterface public void llmCancel() { mDl = false; }
+                  @JavascriptInterface public void llmUse(String p) { mSp().edit().putString("llm_path", p).apply(); new Thread(Llm::close).start(); }
+                  @JavascriptInterface public void llmCancel() {
+                      long id = mSp().getLong("llm_dl", -1);
+                      if (id >= 0) try { ((android.app.DownloadManager) getSystemService(DOWNLOAD_SERVICE)).remove(id); } catch (Exception e) { }
+                      mSp().edit().putLong("llm_dl", -1).apply();
+                  }
                   @JavascriptInterface public void llmDownload(String url, String name) {
-                      if (mDl) return; mDl = true; mErr = ""; mDone = 0; mTotal = 0;
-                      new Thread(() -> {
-                          File out = new File(mDir(), name), part = new File(mDir(), name + ".part");
+                      if (mSp().getLong("llm_dl", -1) >= 0) return;
+                      android.app.DownloadManager dm = (android.app.DownloadManager) getSystemService(DOWNLOAD_SERVICE);
+                      long id = -1; String err = "";
+                      for (File dir : new File[]{mDir(), mDir0()}) {
                           try {
-                              String u = url; java.net.HttpURLConnection c = null;
-                              for (int hop = 0; hop < 6; hop++) {
-                                  c = (java.net.HttpURLConnection) new java.net.URL(u).openConnection();
-                                  c.setInstanceFollowRedirects(false); c.setConnectTimeout(20000); c.setReadTimeout(60000);
-                                  if (part.exists() && part.length() > 0) c.setRequestProperty("Range", "bytes=" + part.length() + "-");
-                                  int code = c.getResponseCode();
-                                  if (code >= 300 && code < 400) { String loc = c.getHeaderField("Location"); c.disconnect(); u = new java.net.URL(new java.net.URL(u), loc).toString(); continue; }
-                                  break;
-                              }
-                              int code = c.getResponseCode();
-                              if (code != 200 && code != 206) throw new Exception("HTTP " + code);
-                              boolean resume = code == 206; long start = resume ? part.length() : 0;
-                              mTotal = start + c.getContentLengthLong(); mDone = start;
-                              try (InputStream in = c.getInputStream(); FileOutputStream fo = new FileOutputStream(part, resume)) {
-                                  byte[] b = new byte[1 << 16]; int n;
-                                  while ((n = in.read(b)) > 0) { if (!mDl) throw new Exception("durduruldu"); fo.write(b, 0, n); mDone += n; }
-                              }
-                              if (out.exists()) out.delete();
-                              if (!part.renameTo(out)) throw new Exception("dosya taşınamadı");
-                              getSharedPreferences("n", MODE_PRIVATE).edit().putString("llm_path", out.getAbsolutePath()).apply();
-                          } catch (Exception e) { mErr = e.getMessage() == null ? e.toString() : e.getMessage(); }
-                          mDl = false;
-                      }).start();
+                              File out = new File(dir, name); if (out.exists()) out.delete(); File part = new File(dir, name + ".part"); if (part.exists()) part.delete();
+                              android.app.DownloadManager.Request r = new android.app.DownloadManager.Request(Uri.parse(url))
+                                  .setTitle("Notlarım · offline model").setDescription(name)
+                                  .setNotificationVisibility(android.app.DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
+                                  .setAllowedOverMetered(true).setAllowedOverRoaming(false)
+                                  .setDestinationUri(Uri.fromFile(out));
+                              id = dm.enqueue(r); break;
+                          } catch (Exception e) { err = e.getMessage() == null ? e.toString() : e.getMessage(); }
+                      }
+                      mSp().edit().putLong("llm_dl", id).putString("llm_err", id < 0 ? "indirme başlatılamadı: " + err : "").apply();
                   }
                   @JavascriptInterface public void llmAsk(String id, String system, String prompt) {
                       new Thread(() -> {
