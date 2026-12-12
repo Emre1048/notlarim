@@ -138,6 +138,7 @@ jobs:
                 <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_kalan_info" />
               </receiver>
               <service android:name=".ListService" android:exported="false" android:permission="android.permission.BIND_REMOTEVIEWS" />
+              <service android:name=".LlmService" android:process=":llm" android:exported="false" />
               <receiver android:name=".QuickWidget" android:exported="false" android:label="Notlarım: Hızlı ekle">
                 <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
                 <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_quick_info" />
@@ -2290,6 +2291,42 @@ jobs:
               }
           }
           EOF_NOTLARIM
+          cat > "app/src/main/java/com/emre/notlarim/LlmService.java" <<'EOF_NOTLARIM'
+          package com.emre.notlarim;
+
+          import android.app.Service;
+          import android.content.Intent;
+          import android.os.Binder;
+          import android.os.IBinder;
+
+          /** Telefondaki modeli ayrı bir süreçte (":llm") çalıştırır: bellek yetmezse sadece bu süreç kapanır, uygulama açık kalır. */
+          public class LlmService extends Service {
+              final java.util.concurrent.ExecutorService ex = java.util.concurrent.Executors.newSingleThreadExecutor();
+              @Override public IBinder onBind(Intent i) { return new Binder(); }
+              void send(String id, String stage, String text, String err, boolean done) {
+                  Intent b = new Intent("com.emre.notlarim.LLM").setPackage(getPackageName());
+                  b.putExtra("id", id).putExtra("stage", stage).putExtra("text", text).putExtra("err", err).putExtra("done", done);
+                  sendBroadcast(b);
+              }
+              @Override public int onStartCommand(Intent in, int flags, int startId) {
+                  if (in == null) return START_NOT_STICKY;
+                  if ("close".equals(in.getAction())) { ex.submit(Llm::close); return START_NOT_STICKY; }
+                  final String id = in.getStringExtra("id"), sys = in.getStringExtra("sys"), pr = in.getStringExtra("prompt"), p = in.getStringExtra("path");
+                  ex.submit(() -> {
+                      try {
+                          send(id, "load", null, null, false);
+                          String e = Llm.ensure(p, getCacheDir().getAbsolutePath());
+                          if (e != null) throw new Exception("Model açılamadı: " + e);
+                          send(id, "gen", null, null, false);
+                          final long[] last = {0};
+                          String r = Llm.askStream(sys == null ? "" : sys, pr == null ? "" : pr, t -> { long now = System.currentTimeMillis(); if (now - last[0] > 300) { last[0] = now; send(id, "gen", t, null, false); } });
+                          send(id, "done", r, null, true);
+                      } catch (Throwable t) { send(id, "done", null, t.getMessage() == null ? t.toString() : t.getMessage(), true); }
+                  });
+                  return START_NOT_STICKY;
+              }
+          }
+          EOF_NOTLARIM
           cat > "app/src/main/java/com/emre/notlarim/Llm.kt" <<'EOF_NOTLARIM'
           package com.emre.notlarim
 
@@ -2756,7 +2793,7 @@ jobs:
                           o.put("found", found); return o.toString();
                       } catch (Exception e) { return "{}"; }
                   }
-                  @JavascriptInterface public void llmUse(String p) { mSp().edit().putString("llm_path", p).apply(); new Thread(Llm::close).start(); }
+                  @JavascriptInterface public void llmUse(String p) { mSp().edit().putString("llm_path", p).apply(); try { startService(new Intent(MainActivity.this, LlmService.class).setAction("close")); } catch (Exception e) { } }
                   @JavascriptInterface public void llmCancel() {
                       long id = mSp().getLong("llm_dl", -1);
                       if (id >= 0) try { ((android.app.DownloadManager) getSystemService(DOWNLOAD_SERVICE)).remove(id); } catch (Exception e) { }
@@ -2783,22 +2820,43 @@ jobs:
                       final String js = "window.__llmProg&&window.__llmProg(" + JSONObject.quote(id) + "," + JSONObject.quote(stage) + "," + (text == null ? "null" : JSONObject.quote(text)) + ")";
                       runOnUiThread(() -> web.evaluateJavascript(js, null));
                   }
+                  final java.util.Set<String> lPend = java.util.Collections.synchronizedSet(new java.util.HashSet<>());
+                  boolean lBound; android.content.ServiceConnection lConn; android.content.BroadcastReceiver lRcv;
+                  void lDone(String id, String res, String err) {
+                      final String js = "window.__llmDone&&window.__llmDone(" + JSONObject.quote(id) + "," + (res == null ? "null" : JSONObject.quote(res)) + "," + (err == null ? "null" : JSONObject.quote(err)) + ")";
+                      runOnUiThread(() -> web.evaluateJavascript(js, null));
+                  }
+                  void lInit() {
+                      if (lRcv != null) return;
+                      lRcv = new android.content.BroadcastReceiver() { @Override public void onReceive(android.content.Context c, Intent i) {
+                          String id = i.getStringExtra("id"); if (id == null) return;
+                          if (i.getBooleanExtra("done", false)) { lPend.remove(id); lDone(id, i.getStringExtra("text"), i.getStringExtra("err")); }
+                          else mProg(id, i.getStringExtra("stage"), i.getStringExtra("text"));
+                      } };
+                      android.content.IntentFilter f = new android.content.IntentFilter("com.emre.notlarim.LLM");
+                      if (android.os.Build.VERSION.SDK_INT >= 33) registerReceiver(lRcv, f, android.content.Context.RECEIVER_NOT_EXPORTED); else registerReceiver(lRcv, f);
+                  }
+                  void lBind() {
+                      if (lBound) return;
+                      lConn = new android.content.ServiceConnection() {
+                          @Override public void onServiceConnected(android.content.ComponentName n, android.os.IBinder b) { }
+                          @Override public void onServiceDisconnected(android.content.ComponentName n) {
+                              lBound = false;
+                              for (String id : new java.util.ArrayList<>(lPend)) { lPend.remove(id); lDone(id, null, "Telefondaki model kapandı: telefonun belleği yetmedi. Arka plandaki uygulamaları kapatıp tekrar dene ya da Claude/Gemini'yi seç."); }
+                              try { unbindService(this); } catch (Exception e) { }
+                          }
+                      };
+                      lBound = bindService(new Intent(MainActivity.this, LlmService.class), lConn, BIND_AUTO_CREATE);
+                  }
                   @JavascriptInterface public void llmAsk(String id, String system, String prompt) {
-                      new Thread(() -> {
-                          String res = null, err = null;
+                      runOnUiThread(() -> {
+                          String p = mPath();
+                          if (p.isEmpty() || !new File(p).isFile()) { lDone(id, null, "Telefonda model yok (Ayarlar → Offline yapay zekâ)"); return; }
                           try {
-                              String p = mPath();
-                              if (p.isEmpty() || !new File(p).isFile()) throw new Exception("Telefonda model yok (Ayarlar → Offline yapay zekâ)");
-                              mProg(id, "load", null);
-                              String e = Llm.ensure(p, getCacheDir().getAbsolutePath());
-                              if (e != null) throw new Exception("Model açılamadı: " + e);
-                              mProg(id, "gen", null);
-                              final long[] last = {0};
-                              res = Llm.askStream(system == null ? "" : system, prompt == null ? "" : prompt, t -> { long now = System.currentTimeMillis(); if (now - last[0] > 250) { last[0] = now; mProg(id, "gen", t); } });
-                          } catch (Throwable t) { err = t.getMessage() == null ? t.toString() : t.getMessage(); }
-                          final String js = "window.__llmDone&&window.__llmDone(" + JSONObject.quote(id) + "," + (res == null ? "null" : JSONObject.quote(res)) + "," + (err == null ? "null" : JSONObject.quote(err)) + ")";
-                          runOnUiThread(() -> web.evaluateJavascript(js, null));
-                      }).start();
+                              lInit(); lBind(); lPend.add(id);
+                              startService(new Intent(MainActivity.this, LlmService.class).putExtra("id", id).putExtra("sys", system).putExtra("prompt", prompt).putExtra("path", p));
+                          } catch (Exception e) { lPend.remove(id); lDone(id, null, "Model başlatılamadı: " + e.getMessage()); }
+                      });
                   }
                   @JavascriptInterface public void linkPreview(String url, String id) {
                       new Thread(() -> {
