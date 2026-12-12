@@ -28,24 +28,26 @@ jobs:
           include ':app'
           EOF_NOTLARIM
           cat > "build.gradle" <<'EOF_NOTLARIM'
-          plugins { id 'com.android.application' version '8.5.2' apply false }
+          plugins { id 'com.android.application' version '8.5.2' apply false; id 'org.jetbrains.kotlin.android' version '2.0.21' apply false }
           EOF_NOTLARIM
           cat > "gradle.properties" <<'EOF_NOTLARIM'
           android.useAndroidX=true
+          android.suppressUnsupportedCompileSdk=35
           org.gradle.jvmargs=-Xmx2g
           EOF_NOTLARIM
           mkdir -p "app"
           cat > "app/build.gradle" <<'EOF_NOTLARIM'
-          plugins { id 'com.android.application' }
+          plugins { id 'com.android.application'; id 'org.jetbrains.kotlin.android' }
           android {
             namespace 'com.emre.notlarim'
-            compileSdk 34
+            compileSdk 35
             defaultConfig { applicationId 'com.emre.notlarim'; minSdk 26; targetSdk 34; versionCode((System.getenv('GITHUB_RUN_NUMBER') ?: '1') as Integer); versionName '1.' + (System.getenv('GITHUB_RUN_NUMBER') ?: '0') }
             signingConfigs { sabit { storeFile file('notlarim.jks'); storePassword 'notlarim123'; keyAlias 'notlarim'; keyPassword 'notlarim123' } }
             buildTypes { debug { signingConfig signingConfigs.sabit }; release { minifyEnabled false; signingConfig signingConfigs.sabit } }
             compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
+            kotlinOptions { jvmTarget = '17' }
           }
-          dependencies { implementation 'androidx.webkit:webkit:1.11.0'; implementation 'com.google.mlkit:text-recognition:16.0.1' }
+          dependencies { implementation 'androidx.webkit:webkit:1.11.0'; implementation 'com.google.mlkit:text-recognition:16.0.1'; implementation 'com.google.ai.edge.litertlm:litertlm-android:latest.release'; implementation 'org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1' }
           EOF_NOTLARIM
           mkdir -p "app/src/main"
           cat > "app/src/main/AndroidManifest.xml" <<'EOF_NOTLARIM'
@@ -55,12 +57,14 @@ jobs:
             <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32" />
             <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="29" />
             <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+            <uses-permission android:name="android.permission.RECORD_AUDIO" />
             <uses-permission android:name="android.permission.INTERNET" />
             <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
             <uses-permission android:name="android.permission.USE_EXACT_ALARM" />
             <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" android:maxSdkVersion="32" />
             <queries>
               <intent><action android:name="android.media.action.IMAGE_CAPTURE" /></intent>
+              <intent><action android:name="android.speech.RecognitionService" /></intent>
             </queries>
             <application android:label="Notlarım" android:icon="@mipmap/ic_launcher" android:requestLegacyExternalStorage="true"
                 android:theme="@android:style/Theme.DeviceDefault.NoActionBar" android:hardwareAccelerated="true">
@@ -934,7 +938,7 @@ jobs:
 
           /** Ana ekranda kart çalışma: ön yüz → cevabı göster → Tekrar/Zor/İyi/Kolay. */
           public class CardWidget extends AppWidgetProvider {
-              static final String SHOW = "com.emre.notlarim.KART_GOSTER", GRADE = "com.emre.notlarim.KART_PUAN", SKIP = "com.emre.notlarim.KART_ATLA", REF = "com.emre.notlarim.KART_YENILE";
+              static final String SHOW = "com.emre.notlarim.KART_GOSTER", GRADE = "com.emre.notlarim.KART_PUAN", SKIP = "com.emre.notlarim.KART_ATLA", REF = "com.emre.notlarim.KART_YENILE", DEL = "com.emre.notlarim.KART_SIL";
               static final int[] GB = {R.id.k_g0, R.id.k_g1, R.id.k_g2, R.id.k_g3};
               static final String[] GL = {"Tekrar", "Zor", "İyi", "Kolay"};
 
@@ -953,6 +957,7 @@ jobs:
                   List<Cards.Card> due = Cards.queue(c);
                   Cards.Card k = pick(c, due);
                   boolean show = c.getSharedPreferences("n", Context.MODE_PRIVATE).getBoolean("card_show", false);
+                  boolean armed = System.currentTimeMillis() - c.getSharedPreferences("n", Context.MODE_PRIVATE).getLong("card_del_arm", 0) < 3500;
                   float sc = Store.scale(c);
                   RemoteViews v = new RemoteViews(c.getPackageName(), R.layout.widget_cards);
                   String dk = Cards.deck(c);
@@ -962,25 +967,33 @@ jobs:
                   v.setOnClickPendingIntent(R.id.k_set, W.act(c, DeckActivity.class, 68, 0));
                   v.setOnClickPendingIntent(R.id.k_open, W.tag(c, W.KART, "kartlar", 61));
                   v.setOnClickPendingIntent(R.id.k_ref, W.bc(c, CardWidget.class, REF, 66, null));
-                  v.setTextViewTextSize(R.id.k_front, TypedValue.COMPLEX_UNIT_SP, 17 * sc);
-                  v.setTextViewTextSize(R.id.k_back, TypedValue.COMPLEX_UNIT_SP, 15 * sc);
+                  v.setOnClickPendingIntent(R.id.k_del, W.bc(c, CardWidget.class, DEL, 69, null));
+                  v.setTextViewTextSize(R.id.k_front, TypedValue.COMPLEX_UNIT_SP, 18 * sc);
+                  v.setTextViewTextSize(R.id.k_back, TypedValue.COMPLEX_UNIT_SP, 18 * sc);
+                  v.setTextColor(R.id.k_head, armed ? 0xFFF28B82 : 0xFF9A9BA3);
                   if (k == null) {
                       v.setTextViewText(R.id.k_front, dk.isEmpty() ? "Bugün bekleyen kart yok 🎉" : "Bu destede kart yok · " + Cards.nDeck + " deste, " + Cards.nScan + " dosya tarandı");
                       v.setTextViewText(R.id.k_page, "Başlığa dokun, başka bir deste seç");
                       v.setViewVisibility(R.id.k_back, View.GONE);
-                      v.setViewVisibility(R.id.k_show, View.GONE);
+                      v.setViewVisibility(R.id.k_div, View.GONE);
+                      v.setViewVisibility(R.id.k_showrow, View.GONE);
                       v.setViewVisibility(R.id.k_grades, View.GONE);
+                      v.setViewVisibility(R.id.k_del, View.GONE);
                       v.setOnClickPendingIntent(R.id.k_front, W.act(c, DeckActivity.class, 62, 0));
                   } else {
                       v.setTextViewText(R.id.k_front, k.front.isEmpty() ? "(boş kart)" : k.front);
                       v.setTextViewText(R.id.k_page, (k.fresh ? "yeni · " : k.due > System.currentTimeMillis() ? "serbest tekrar · " : "") + k.page);
+                      v.setViewVisibility(R.id.k_del, k.pano ? View.VISIBLE : View.GONE);
+                      if (armed) v.setTextViewText(R.id.k_head, "Silmek için çöp kutusuna tekrar bas");
                       v.setOnClickPendingIntent(R.id.k_front, W.bc(c, CardWidget.class, SHOW, 63, null));
+                      v.setOnClickPendingIntent(R.id.k_card, W.bc(c, CardWidget.class, SHOW, 60, null));
                       v.setOnClickPendingIntent(R.id.k_show, W.bc(c, CardWidget.class, SHOW, 64, null));
                       v.setOnClickPendingIntent(R.id.k_skip, W.bc(c, CardWidget.class, SKIP, 65, null));
                       if (show) {
                           v.setViewVisibility(R.id.k_back, View.VISIBLE);
                           v.setTextViewText(R.id.k_back, k.back.isEmpty() ? "(cevap yok — karta alt blok ekle)" : k.back);
-                          v.setViewVisibility(R.id.k_show, View.GONE);
+                          v.setViewVisibility(R.id.k_div, View.VISIBLE);
+                          v.setViewVisibility(R.id.k_showrow, View.GONE);
                           v.setViewVisibility(R.id.k_grades, View.VISIBLE);
                           org.json.JSONObject sr = Cards.srOf(k);
                           for (int g = 0; g < 4; g++) {
@@ -990,7 +1003,8 @@ jobs:
                           v.setOnClickPendingIntent(R.id.k_g4, GradeActivity.pi(c, k, "w", 0, 79));
                       } else {
                           v.setViewVisibility(R.id.k_back, View.GONE);
-                          v.setViewVisibility(R.id.k_show, View.VISIBLE);
+                          v.setViewVisibility(R.id.k_div, View.GONE);
+                          v.setViewVisibility(R.id.k_showrow, View.VISIBLE);
                           v.setViewVisibility(R.id.k_grades, View.GONE);
                       }
                   }
@@ -1000,7 +1014,7 @@ jobs:
               @Override
               public void onReceive(Context c, Intent in) {
                   String a = in.getAction();
-                  if (SHOW.equals(a) || GRADE.equals(a) || SKIP.equals(a) || REF.equals(a)) {
+                  if (SHOW.equals(a) || GRADE.equals(a) || SKIP.equals(a) || REF.equals(a) || DEL.equals(a)) {
                       final PendingResult pr = goAsync();
                       final Context ac = c.getApplicationContext();
                       final String x = in.getStringExtra("x");
@@ -1008,6 +1022,19 @@ jobs:
                           try {
                               SharedPreferences sp = ac.getSharedPreferences("n", Context.MODE_PRIVATE);
                               if (REF.equals(a)) { /* sadece yeniden oku */ }
+                              else if (DEL.equals(a)) {
+                                  long now = System.currentTimeMillis();
+                                  if (now - sp.getLong("card_del_arm", 0) < 3500) {
+                                      Cards.Card k = pick(ac, Cards.queue(ac));
+                                      if (k != null) Cards.delete(ac, k);
+                                      sp.edit().putLong("card_del_arm", 0).putString("card_key", "").putBoolean("card_show", false).apply();
+                                  } else {
+                                      sp.edit().putLong("card_del_arm", now).apply();
+                                      AppWidgetManager m0 = AppWidgetManager.getInstance(ac);
+                                      onUpdate(ac, m0, m0.getAppWidgetIds(new ComponentName(ac, CardWidget.class)));
+                                      try { Thread.sleep(3600); } catch (InterruptedException ie) { }
+                                  }
+                              }
                               else if (SHOW.equals(a)) sp.edit().putBoolean("card_show", !sp.getBoolean("card_show", false)).apply();
                               else {
                                   List<Cards.Card> due = Cards.queue(ac);
@@ -1188,6 +1215,19 @@ jobs:
                   return mm == null ? null : mm.optJSONObject("sr");
               }
 
+              /** Kartı dosyadan siler: Pano satırı ve girintili alt satırları. */
+              static boolean delete(Context c, Card k) {
+                  try {
+                      if (!k.pano) return false;
+                      int li = Integer.parseInt(k.id.substring(k.id.lastIndexOf(':') + 1));
+                      String[] ls = Store.read(k.file).replace("\r\n", "\n").split("\n", -1); if (li >= ls.length) return false;
+                      String chk = clean(ls[li].replaceAll("\\s*<!--[ok]:[^>]*?-->", "").replaceFirst("^\\s*[-*+]\\s+(\\[.\\]\\s*)?", "").replaceAll("!\\[\\[[^\\]]*\\]\\]", ""));
+                      if (!chk.startsWith(k.front)) return false;
+                      int e = li; while (e + 1 < ls.length && !ls[e + 1].trim().isEmpty() && (ls[e + 1].startsWith(" ") || ls[e + 1].startsWith("\t"))) e++;
+                      List<String> o = new ArrayList<>(); for (int i = 0; i < ls.length; i++) if (i < li || i > e) o.add(ls[i]);
+                      return Store.write(k.file, String.join("\n", o));
+                  } catch (Exception x) { return false; }
+              }
               static boolean grade(Context c, Card k, int g) { return gradeWith(c, k, g, 0); }
               /** "Sonra göster": ms sonra yeniden sor (uygulamadaki 10 dk … 1 yıl seçenekleri). */
               static boolean gradeAt(Context c, Card k, long ms) { return gradeWith(c, k, -1, ms); }
@@ -2250,6 +2290,48 @@ jobs:
               }
           }
           EOF_NOTLARIM
+          cat > "app/src/main/java/com/emre/notlarim/Llm.kt" <<'EOF_NOTLARIM'
+          package com.emre.notlarim
+
+          import com.google.ai.edge.litertlm.*
+          import kotlinx.coroutines.runBlocking
+
+          /** Telefondaki offline model (LiteRT-LM). Java'dan çağrılır; tek iş parçacığında sırayla çalışır. */
+          object Llm {
+              private var engine: Engine? = null
+              private var path: String? = null
+
+              @JvmStatic @Synchronized
+              fun ensure(modelPath: String, cache: String): String? {
+                  return try {
+                      if (engine == null || path != modelPath) {
+                          try { engine?.close() } catch (t: Throwable) { }
+                          engine = null
+                          val e = Engine(EngineConfig(modelPath = modelPath, backend = Backend.CPU(), cacheDir = cache))
+                          runBlocking { e.initialize() }
+                          engine = e; path = modelPath
+                      }
+                      null
+                  } catch (t: Throwable) { engine = null; path = null; t.toString() }
+              }
+
+              @JvmStatic @Synchronized
+              fun ask(system: String, prompt: String): String {
+                  val e = engine ?: throw IllegalStateException("Model yüklenmedi")
+                  val cfg = ConversationConfig(
+                      systemInstruction = Contents.of(system),
+                      samplerConfig = SamplerConfig(topK = 40, topP = 0.95, temperature = 0.6)
+                  )
+                  e.createConversation(cfg).use { c ->
+                      val m = c.sendMessage(prompt)
+                      return m.toString()
+                  }
+              }
+
+              @JvmStatic @Synchronized
+              fun close() { try { engine?.close() } catch (t: Throwable) { }; engine = null; path = null }
+          }
+          EOF_NOTLARIM
           cat > "app/src/main/java/com/emre/notlarim/MainActivity.java" <<'EOF_NOTLARIM'
           package com.emre.notlarim;
 
@@ -2547,6 +2629,136 @@ jobs:
                   @JavascriptInterface public int getZoom() { return getSharedPreferences("n", MODE_PRIVATE).getInt("zoom", 100); }
                   @JavascriptInterface public void setWidgetScale(String f) { getSharedPreferences("n", MODE_PRIVATE).edit().putString("wscale", f).apply(); Store.updateAll(MainActivity.this); }
                   @JavascriptInterface public String getWidgetScale() { return getSharedPreferences("n", MODE_PRIVATE).getString("wscale", "1"); }
+                  /* ---- 🎤 sürekli dinleme: 5 sn sessizlik ya da "gönder" deyince biter ---- */
+                  android.speech.SpeechRecognizer vSr; final StringBuilder vText = new StringBuilder(); long vLast, vStart; boolean vOn; String vPart = "";
+                  final android.os.Handler vH = new android.os.Handler(android.os.Looper.getMainLooper());
+                  void vJs(String json) { runOnUiThread(() -> web.evaluateJavascript("window.__kpVoice&&window.__kpVoice(" + json + ")", null)); }
+                  String vAll() { String a = vText.toString().trim(), p = vPart.trim(); return (a + (a.isEmpty() || p.isEmpty() ? "" : " ") + p).trim(); }
+                  void vEnd(boolean send) {
+                      if (!vOn) return; vOn = false; vH.removeCallbacksAndMessages(null);
+                      try { if (vSr != null) { vSr.cancel(); vSr.destroy(); } } catch (Exception e) { } vSr = null;
+                      String t = vAll().replaceAll("(?iu)\\s*gönder\\s*[.!]*$", "").trim(); vPart = "";
+                      try { vJs(new JSONObject().put("done", true).put("send", send && !t.isEmpty()).put("text", t).toString()); } catch (Exception e) { }
+                  }
+                  void vListen() {
+                      if (!vOn) return;
+                      try { if (vSr != null) vSr.destroy(); } catch (Exception e) { }
+                      vSr = android.speech.SpeechRecognizer.createSpeechRecognizer(MainActivity.this);
+                      vSr.setRecognitionListener(new android.speech.RecognitionListener() {
+                          public void onReadyForSpeech(Bundle p) { }
+                          public void onBeginningOfSpeech() { vLast = System.currentTimeMillis(); }
+                          public void onRmsChanged(float r) { if (r > 6) vLast = System.currentTimeMillis(); }
+                          public void onBufferReceived(byte[] b) { }
+                          public void onEndOfSpeech() { }
+                          public void onEvent(int t, Bundle p) { }
+                          public void onPartialResults(Bundle r) {
+                              java.util.ArrayList<String> m = r.getStringArrayList(android.speech.SpeechRecognizer.RESULTS_RECOGNITION);
+                              if (m != null && !m.isEmpty() && !m.get(0).trim().isEmpty()) { vPart = m.get(0); vLast = System.currentTimeMillis();
+                                  try { vJs(new JSONObject().put("text", vAll()).toString()); } catch (Exception e) { }
+                                  if (vAll().toLowerCase(Store.TR).matches("(?s).*\\bgönder\\W*$")) vEnd(true); }
+                          }
+                          public void onResults(Bundle r) {
+                              java.util.ArrayList<String> m = r.getStringArrayList(android.speech.SpeechRecognizer.RESULTS_RECOGNITION);
+                              String best = m != null && !m.isEmpty() ? m.get(0).trim() : "";
+                              vPart = ""; if (!best.isEmpty()) { if (vText.length() > 0) vText.append(' '); vText.append(best); vLast = System.currentTimeMillis(); }
+                              try { vJs(new JSONObject().put("text", vAll()).toString()); } catch (Exception e) { }
+                              if (vAll().toLowerCase(Store.TR).matches("(?s).*\\bgönder\\W*$")) { vEnd(true); return; }
+                              vH.postDelayed(() -> vListen(), 80);
+                          }
+                          public void onError(int e) {
+                              if (!vOn) return;
+                              if (e == android.speech.SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS) { vOn = false; vJs("{\"err\":\"izin\"}"); return; }
+                              vH.postDelayed(() -> vListen(), e == android.speech.SpeechRecognizer.ERROR_RECOGNIZER_BUSY ? 400 : 120);
+                          }
+                      });
+                      Intent in = new Intent(android.speech.RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
+                      in.putExtra(android.speech.RecognizerIntent.EXTRA_LANGUAGE_MODEL, android.speech.RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);
+                      in.putExtra(android.speech.RecognizerIntent.EXTRA_LANGUAGE, "tr-TR");
+                      in.putExtra(android.speech.RecognizerIntent.EXTRA_PARTIAL_RESULTS, true);
+                      in.putExtra(android.speech.RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 5000);
+                      in.putExtra(android.speech.RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 5000);
+                      in.putExtra(android.speech.RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, 60000);
+                      try { vSr.startListening(in); } catch (Exception x) { vH.postDelayed(() -> vListen(), 300); }
+                  }
+                  void vTick() {
+                      if (!vOn) return;
+                      long now = System.currentTimeMillis();
+                      if (!vAll().isEmpty() && now - vLast >= 5000) { vEnd(true); return; }
+                      if (vAll().isEmpty() && now - vStart >= 20000) { vEnd(false); return; }
+                      vH.postDelayed(this::vTick, 400);
+                  }
+                  @JavascriptInterface public void voiceLiveStart() {
+                      runOnUiThread(() -> {
+                          if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != android.content.pm.PackageManager.PERMISSION_GRANTED) { requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO}, 7); vJs("{\"err\":\"izin\"}"); return; }
+                          if (!android.speech.SpeechRecognizer.isRecognitionAvailable(MainActivity.this)) { vJs("{\"err\":\"yok\"}"); return; }
+                          if (vOn) vEnd(false);
+                          vText.setLength(0); vPart = ""; vOn = true; vStart = vLast = System.currentTimeMillis();
+                          vJs("{\"started\":true}");
+                          vListen(); vH.postDelayed(this::vTick, 400);
+                      });
+                  }
+                  @JavascriptInterface public void voiceStop(boolean send) { runOnUiThread(() -> vEnd(send)); }
+                  @JavascriptInterface public boolean voiceLive() { return true; }
+                  /* ---- 🧠 offline model: indir, seç, sor ---- */
+                  volatile boolean mDl; volatile long mDone, mTotal; volatile String mErr = "";
+                  File mDir() { File[] ds = getExternalFilesDirs(null); File d = null; for (File x : ds) if (x != null) d = x; File m = new File(d == null ? getFilesDir() : d, "model"); m.mkdirs(); return m; }
+                  String mPath() { return getSharedPreferences("n", MODE_PRIVATE).getString("llm_path", ""); }
+                  void mScan(File d, JSONArray out) { File[] fs = d == null ? null : d.listFiles(); if (fs == null) return; for (File f : fs) if (f.isFile() && f.getName().endsWith(".litertlm") && f.length() > 50_000_000L) try { out.put(new JSONObject().put("path", f.getAbsolutePath()).put("name", f.getName()).put("size", f.length())); } catch (Exception e) { } }
+                  @JavascriptInterface public String llmInfo() {
+                      try {
+                          JSONObject o = new JSONObject(); String p = mPath(); File f = new File(p);
+                          boolean ok = !p.isEmpty() && f.isFile() && f.length() > 50_000_000L;
+                          o.put("ready", ok && !mDl).put("path", p).put("name", f.getName()).put("size", ok ? f.length() : 0);
+                          o.put("downloading", mDl).put("done", mDone).put("total", mTotal).put("pct", mTotal > 0 ? (int) (mDone * 100 / mTotal) : 0).put("err", mErr).put("dir", mDir().getAbsolutePath());
+                          JSONArray found = new JSONArray(); mScan(mDir(), found); mScan(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), found); mScan(new File(Store.root(MainActivity.this), "Model"), found);
+                          o.put("found", found); return o.toString();
+                      } catch (Exception e) { return "{}"; }
+                  }
+                  @JavascriptInterface public void llmUse(String p) { getSharedPreferences("n", MODE_PRIVATE).edit().putString("llm_path", p).apply(); new Thread(Llm::close).start(); }
+                  @JavascriptInterface public void llmCancel() { mDl = false; }
+                  @JavascriptInterface public void llmDownload(String url, String name) {
+                      if (mDl) return; mDl = true; mErr = ""; mDone = 0; mTotal = 0;
+                      new Thread(() -> {
+                          File out = new File(mDir(), name), part = new File(mDir(), name + ".part");
+                          try {
+                              String u = url; java.net.HttpURLConnection c = null;
+                              for (int hop = 0; hop < 6; hop++) {
+                                  c = (java.net.HttpURLConnection) new java.net.URL(u).openConnection();
+                                  c.setInstanceFollowRedirects(false); c.setConnectTimeout(20000); c.setReadTimeout(60000);
+                                  if (part.exists() && part.length() > 0) c.setRequestProperty("Range", "bytes=" + part.length() + "-");
+                                  int code = c.getResponseCode();
+                                  if (code >= 300 && code < 400) { String loc = c.getHeaderField("Location"); c.disconnect(); u = new java.net.URL(new java.net.URL(u), loc).toString(); continue; }
+                                  break;
+                              }
+                              int code = c.getResponseCode();
+                              if (code != 200 && code != 206) throw new Exception("HTTP " + code);
+                              boolean resume = code == 206; long start = resume ? part.length() : 0;
+                              mTotal = start + c.getContentLengthLong(); mDone = start;
+                              try (InputStream in = c.getInputStream(); FileOutputStream fo = new FileOutputStream(part, resume)) {
+                                  byte[] b = new byte[1 << 16]; int n;
+                                  while ((n = in.read(b)) > 0) { if (!mDl) throw new Exception("durduruldu"); fo.write(b, 0, n); mDone += n; }
+                              }
+                              if (out.exists()) out.delete();
+                              if (!part.renameTo(out)) throw new Exception("dosya taşınamadı");
+                              getSharedPreferences("n", MODE_PRIVATE).edit().putString("llm_path", out.getAbsolutePath()).apply();
+                          } catch (Exception e) { mErr = e.getMessage() == null ? e.toString() : e.getMessage(); }
+                          mDl = false;
+                      }).start();
+                  }
+                  @JavascriptInterface public void llmAsk(String id, String system, String prompt) {
+                      new Thread(() -> {
+                          String res = null, err = null;
+                          try {
+                              String p = mPath();
+                              if (p.isEmpty() || !new File(p).isFile()) throw new Exception("Telefonda model yok (Ayarlar → Offline yapay zekâ)");
+                              String e = Llm.ensure(p, getCacheDir().getAbsolutePath());
+                              if (e != null) throw new Exception("Model açılamadı: " + e);
+                              res = Llm.ask(system == null ? "" : system, prompt == null ? "" : prompt);
+                          } catch (Throwable t) { err = t.getMessage() == null ? t.toString() : t.getMessage(); }
+                          final String js = "window.__llmDone&&window.__llmDone(" + JSONObject.quote(id) + "," + (res == null ? "null" : JSONObject.quote(res)) + "," + (err == null ? "null" : JSONObject.quote(err)) + ")";
+                          runOnUiThread(() -> web.evaluateJavascript(js, null));
+                      }).start();
+                  }
                   @JavascriptInterface public void linkPreview(String url, String id) {
                       new Thread(() -> {
                           JSONObject o = LinkPreview.fetch(MainActivity.this, url);
@@ -5862,37 +6074,85 @@ jobs:
           cat > "app/src/main/res/layout/widget_cards.xml" <<'EOF_NOTLARIM'
           <?xml version="1.0" encoding="utf-8"?>
           <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android" android:layout_width="match_parent" android:layout_height="match_parent"
-              android:orientation="vertical" android:padding="12dp" android:background="@drawable/w_bg">
+              android:orientation="vertical" android:padding="14dp" android:background="@drawable/wk_bg">
             <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal" android:gravity="center_vertical">
               <TextView android:id="@+id/k_head" android:layout_width="0dp" android:layout_weight="1" android:layout_height="wrap_content" android:text="Kartlar"
-                  android:textColor="#FFFFFF" android:textSize="16sp" android:textStyle="bold"/>
-              <TextView android:id="@+id/k_set" android:layout_width="wrap_content" android:layout_height="wrap_content" android:paddingStart="10dp" android:paddingEnd="8dp"
-                  android:paddingTop="4dp" android:paddingBottom="4dp" android:text="⚙ Deste" android:textColor="#FFFFFF" android:textSize="13sp" android:background="@drawable/w_row" android:contentDescription="Deste ve bildirim ayarları"/>
-              <TextView android:id="@+id/k_ref" android:layout_width="wrap_content" android:layout_height="wrap_content" android:paddingStart="10dp" android:paddingEnd="10dp"
-                  android:paddingTop="4dp" android:paddingBottom="4dp" android:text="⟳" android:textColor="#BDB5D6" android:textSize="18sp" android:contentDescription="Yenile"/>
-              <TextView android:id="@+id/k_skip" android:layout_width="wrap_content" android:layout_height="wrap_content" android:paddingStart="10dp" android:paddingEnd="10dp"
-                  android:paddingTop="4dp" android:paddingBottom="4dp" android:text="Atla ⏭" android:textColor="#BDB5D6" android:textSize="13sp"/>
-              <TextView android:id="@+id/k_open" android:layout_width="wrap_content" android:layout_height="wrap_content" android:paddingStart="10dp" android:paddingEnd="6dp"
-                  android:paddingTop="4dp" android:paddingBottom="4dp" android:text="↗" android:textColor="#BDB5D6" android:textSize="17sp"/>
+                  android:textColor="#9A9BA3" android:textSize="13sp" android:maxLines="1" android:ellipsize="end" android:paddingTop="4dp" android:paddingBottom="4dp"/>
+              <ImageView android:id="@+id/k_del" android:layout_width="34dp" android:layout_height="34dp" android:padding="7dp" android:src="@drawable/wk_trash" android:contentDescription="Kartı sil"/>
+              <TextView android:id="@+id/k_set" android:layout_width="34dp" android:layout_height="34dp" android:gravity="center" android:text="⚙" android:textColor="#C6C6D0" android:textSize="17sp" android:contentDescription="Deste ve bildirim"/>
+              <TextView android:id="@+id/k_ref" android:layout_width="34dp" android:layout_height="34dp" android:gravity="center" android:text="⟳" android:textColor="#C6C6D0" android:textSize="18sp" android:contentDescription="Yenile"/>
+              <TextView android:id="@+id/k_open" android:layout_width="30dp" android:layout_height="34dp" android:gravity="center" android:text="↗" android:textColor="#C6C6D0" android:textSize="16sp" android:contentDescription="Uygulamayı aç"/>
             </LinearLayout>
-            <TextView android:id="@+id/k_page" android:layout_width="match_parent" android:layout_height="wrap_content" android:textColor="#9A93B0" android:textSize="12sp"
-                android:maxLines="1" android:ellipsize="end"/>
-            <LinearLayout android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1" android:orientation="vertical" android:gravity="center">
-              <TextView android:id="@+id/k_front" android:layout_width="match_parent" android:layout_height="wrap_content" android:gravity="center" android:textColor="#FFFFFF"
-                  android:textSize="17sp" android:textStyle="bold" android:maxLines="4" android:ellipsize="end" android:padding="6dp"/>
-              <TextView android:id="@+id/k_back" android:layout_width="match_parent" android:layout_height="wrap_content" android:gravity="center" android:textColor="#E9E4F5"
-                  android:textSize="15sp" android:maxLines="6" android:ellipsize="end" android:padding="6dp" android:background="@drawable/w_row" android:visibility="gone"/>
+            <LinearLayout android:id="@+id/k_card" android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1" android:layout_marginTop="8dp"
+                android:orientation="vertical" android:gravity="center" android:padding="12dp" android:background="@drawable/wk_card">
+              <TextView android:id="@+id/k_page" android:layout_width="match_parent" android:layout_height="wrap_content" android:gravity="center" android:textColor="#9A9BA3" android:textSize="12sp"
+                  android:maxLines="1" android:ellipsize="end" android:paddingBottom="4dp"/>
+              <TextView android:id="@+id/k_front" android:layout_width="match_parent" android:layout_height="wrap_content" android:gravity="center" android:textColor="#E3E3E8"
+                  android:textSize="18sp" android:textStyle="bold" android:maxLines="4" android:ellipsize="end"/>
+              <TextView android:id="@+id/k_div" android:layout_width="match_parent" android:layout_height="1dp" android:layout_marginTop="10dp" android:layout_marginBottom="10dp"
+                  android:layout_marginStart="24dp" android:layout_marginEnd="24dp" android:background="#3C3D42" android:visibility="gone"/>
+              <TextView android:id="@+id/k_back" android:layout_width="match_parent" android:layout_height="wrap_content" android:gravity="center" android:textColor="#FFFFFF"
+                  android:textSize="18sp" android:textStyle="bold" android:maxLines="6" android:ellipsize="end" android:visibility="gone"/>
             </LinearLayout>
-            <TextView android:id="@+id/k_show" android:layout_width="match_parent" android:layout_height="42dp" android:background="@drawable/w_btn" android:gravity="center"
-                android:text="Cevabı göster" android:textColor="#FFFFFF" android:textSize="15sp" android:textStyle="bold"/>
-            <LinearLayout android:id="@+id/k_grades" android:layout_width="match_parent" android:layout_height="50dp" android:orientation="horizontal" android:visibility="gone">
-              <TextView android:id="@+id/k_g0" style="@style/QBtn" android:background="@drawable/w_row" android:textSize="12sp"/>
-              <TextView android:id="@+id/k_g1" style="@style/QBtn" android:background="@drawable/w_row" android:textSize="12sp"/>
-              <TextView android:id="@+id/k_g2" style="@style/QBtn" android:textSize="12sp"/>
-              <TextView android:id="@+id/k_g3" style="@style/QBtn" android:background="@drawable/w_row" android:textSize="12sp"/>
-              <TextView android:id="@+id/k_g4" style="@style/QBtn" android:background="@drawable/w_row" android:textSize="12sp" android:text="Diğer\n⋯"/>
+            <LinearLayout android:id="@+id/k_showrow" android:layout_width="match_parent" android:layout_height="44dp" android:layout_marginTop="10dp" android:orientation="horizontal">
+              <TextView android:id="@+id/k_show" android:layout_width="0dp" android:layout_weight="1" android:layout_height="match_parent" android:background="@drawable/wk_btn" android:gravity="center"
+                  android:text="Cevabı göster" android:textColor="#DAE3FF" android:textSize="15sp"/>
+              <TextView android:id="@+id/k_skip" android:layout_width="72dp" android:layout_height="match_parent" android:layout_marginStart="6dp" android:background="@drawable/wk_chip" android:gravity="center"
+                  android:text="Atla" android:textColor="#E3E3E8" android:textSize="14sp"/>
+            </LinearLayout>
+            <LinearLayout android:id="@+id/k_grades" android:layout_width="match_parent" android:layout_height="54dp" android:layout_marginTop="10dp" android:orientation="horizontal" android:visibility="gone">
+              <TextView android:id="@+id/k_g0" android:layout_width="0dp" android:layout_weight="1" android:layout_height="match_parent" android:layout_marginEnd="4dp" android:gravity="center" android:background="@drawable/wk_g0" android:textColor="#F28B82" android:textSize="12sp"/>
+              <TextView android:id="@+id/k_g1" android:layout_width="0dp" android:layout_weight="1" android:layout_height="match_parent" android:layout_marginEnd="4dp" android:gravity="center" android:background="@drawable/wk_g1" android:textColor="#FDD663" android:textSize="12sp"/>
+              <TextView android:id="@+id/k_g2" android:layout_width="0dp" android:layout_weight="1" android:layout_height="match_parent" android:layout_marginEnd="4dp" android:gravity="center" android:background="@drawable/wk_g2" android:textColor="#8AB4F8" android:textSize="12sp"/>
+              <TextView android:id="@+id/k_g3" android:layout_width="0dp" android:layout_weight="1" android:layout_height="match_parent" android:layout_marginEnd="4dp" android:gravity="center" android:background="@drawable/wk_g3" android:textColor="#81C995" android:textSize="12sp"/>
+              <TextView android:id="@+id/k_g4" android:layout_width="36dp" android:layout_height="match_parent" android:gravity="center" android:background="@drawable/wk_chip" android:textColor="#C6C6D0" android:textSize="16sp" android:text="⋯" android:contentDescription="Diğer aralıklar"/>
             </LinearLayout>
           </LinearLayout>
+          EOF_NOTLARIM
+          cat > "app/src/main/res/drawable/wk_bg.xml" <<'EOF_NOTLARIM'
+          <shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">
+            <solid android:color="#1E1F24"/><corners android:radius="24dp"/>
+          </shape>
+          EOF_NOTLARIM
+          cat > "app/src/main/res/drawable/wk_card.xml" <<'EOF_NOTLARIM'
+          <shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">
+            <solid android:color="#2A2B30"/><corners android:radius="18dp"/>
+          </shape>
+          EOF_NOTLARIM
+          cat > "app/src/main/res/drawable/wk_btn.xml" <<'EOF_NOTLARIM'
+          <shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">
+            <solid android:color="#2F4577"/><corners android:radius="14dp"/>
+          </shape>
+          EOF_NOTLARIM
+          cat > "app/src/main/res/drawable/wk_chip.xml" <<'EOF_NOTLARIM'
+          <shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">
+            <solid android:color="#33343A"/><corners android:radius="12dp"/>
+          </shape>
+          EOF_NOTLARIM
+          cat > "app/src/main/res/drawable/wk_g0.xml" <<'EOF_NOTLARIM'
+          <shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">
+            <solid android:color="#3C1F1F"/><corners android:radius="12dp"/>
+          </shape>
+          EOF_NOTLARIM
+          cat > "app/src/main/res/drawable/wk_g1.xml" <<'EOF_NOTLARIM'
+          <shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">
+            <solid android:color="#3A2E14"/><corners android:radius="12dp"/>
+          </shape>
+          EOF_NOTLARIM
+          cat > "app/src/main/res/drawable/wk_g2.xml" <<'EOF_NOTLARIM'
+          <shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">
+            <solid android:color="#1D2B3F"/><corners android:radius="12dp"/>
+          </shape>
+          EOF_NOTLARIM
+          cat > "app/src/main/res/drawable/wk_g3.xml" <<'EOF_NOTLARIM'
+          <shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">
+            <solid android:color="#1C3324"/><corners android:radius="12dp"/>
+          </shape>
+          EOF_NOTLARIM
+          cat > "app/src/main/res/drawable/wk_trash.xml" <<'EOF_NOTLARIM'
+          <vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="20dp" android:height="20dp" android:viewportWidth="24" android:viewportHeight="24">
+            <path android:strokeColor="#F28B82" android:strokeWidth="2" android:strokeLineCap="round" android:strokeLineJoin="round" android:fillColor="#00000000" android:pathData="M4,7h16M10,11v6M14,11v6M6,7l1,13h10l1,-13M9,7V4h6v3"/>
+          </vector>
           EOF_NOTLARIM
           cat > "app/src/main/res/layout/widget_counters.xml" <<'EOF_NOTLARIM'
           <?xml version="1.0" encoding="utf-8"?>
