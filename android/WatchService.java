@@ -134,7 +134,7 @@ public class WatchService extends Service {
         if (!android.speech.SpeechRecognizer.isRecognitionAvailable(this)) return false;
         if (!micFgs) return false;
         vAll.setLength(0); vPart = ""; vOn = true; vSt = vLast = System.currentTimeMillis();
-        buzz(120); status("🔴 Dinliyorum", "Konuş — 5 sn susunca ya da “kaydet” deyince kaydederim");
+        buzz(120); status("🔴 Dinliyorum", "Konuş — 5 sn susunca ya da “kaydet” deyince kaydederim. Soru için “asistan, …” diye başla");
         vListen(); vh.postDelayed(this::vTick, 400);
         return true;
     }
@@ -143,6 +143,15 @@ public class WatchService extends Service {
         try { if (sr != null) { sr.cancel(); sr.destroy(); } } catch (Throwable e) { } sr = null;
         final String t = vText().replaceAll("(?iu)\\s*(kaydet|gönder)\\s*[.!]*$", "").trim(); vPart = "";
         if (!keep || t.isEmpty()) { buzz(40, 80, 40); ((NotificationManager) getSystemService(NOTIFICATION_SERVICE)).cancel(75); return; }
+        final String q = AiCore.askText(t);
+        if (q != null && !q.isEmpty()) {   // "asistan, …" → cevap bildirimde (saatte de) görünür
+            status("✦ Asistan düşünüyor…", q);
+            new Thread(() -> {
+                String[] r = AiCore.ask(this, q, s0 -> vh.post(() -> status("✦ " + s0, q)));
+                vh.post(() -> { if (r[0] != null) { buzz(60, 90, 60); status("✦ " + q, AiCore.plain(r[0]) + "\n— " + r[1]); } else { buzz(400); status("✦ Cevap alınamadı", r[1]); } });
+            }).start();
+            return;
+        }
         new Thread(() -> {
             boolean ok = false;
             try { Store.lastMsg = null; ok = Store.smartAdd(this, t, Store.index(this)); Store.updateAll(this); Reminders.scheduleAsync(this); } catch (Throwable e) { }

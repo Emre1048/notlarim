@@ -51,7 +51,7 @@ public class VoiceNoteActivity extends Activity {
         save = new TextView(this); save.setText("Kaydet"); save.setTextSize(16); save.setTypeface(Typeface.DEFAULT_BOLD); save.setTextColor(Color.parseColor("#001D35")); save.setGravity(Gravity.CENTER); save.setBackground(round(Color.parseColor("#C2E7FF"), 16));
         LinearLayout.LayoutParams a = new LinearLayout.LayoutParams(0, px(52), 1), c = new LinearLayout.LayoutParams(0, px(52), 1); c.leftMargin = px(10);
         row.addView(no, a); row.addView(save, c); card.addView(row);
-        TextView hint = new TextView(this); hint.setText("5 saniye susunca ya da “kaydet” deyince Pano'ya kaydedilir"); hint.setTextSize(12); hint.setTextColor(Color.parseColor("#9AA0A6")); hint.setGravity(Gravity.CENTER); hint.setPadding(0, px(12), 0, 0);
+        TextView hint = new TextView(this); hint.setText("5 sn susunca ya da “kaydet” deyince kaydedilir · soru için “asistan, …” de"); hint.setTextSize(12); hint.setTextColor(Color.parseColor("#9AA0A6")); hint.setGravity(Gravity.CENTER); hint.setPadding(0, px(12), 0, 0);
         card.addView(hint);
         no.setOnClickListener(v -> stop(false)); save.setOnClickListener(v -> stop(true));
         root.addView(card, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM));
@@ -73,11 +73,20 @@ public class VoiceNoteActivity extends Activity {
     boolean endWord() { return text().toLowerCase(TR).matches("(?s).*\\b(kaydet|gönder)\\W*$"); }
     void show() { txt.setText(text()); }
     void stop(boolean keep) {
-        if (saved) return;
+        if (saved) { if (save.getVisibility() == View.GONE) finish(); return; }
         on = false; h.removeCallbacksAndMessages(null);
         try { if (sr != null) { sr.cancel(); sr.destroy(); } } catch (Exception e) { } sr = null;
         String t = text().replaceAll("(?iu)\\s*(kaydet|gönder)\\s*[.!]*$", "").trim();
         if (!keep || t.isEmpty()) { finish(); return; }
+        final String q = AiCore.askText(t);
+        if (q != null && !q.isEmpty()) {
+            saved = true; head.setText("✦ Asistan düşünüyor…"); save.setVisibility(View.GONE); txt.setText(q);
+            new Thread(() -> {
+                String[] r = AiCore.ask(this, q, s0 -> h.post(() -> head.setText("✦ " + s0)));
+                h.post(() -> { head.setText(r[0] != null ? "✦ " + r[1] : "✦ Cevap alınamadı"); txt.setTextSize(18); txt.setText(r[0] != null ? AiCore.plain(r[0]) : r[1]); });
+            }).start();
+            return;
+        }
         saved = true; head.setText("✓ Kaydediliyor…"); save.setAlpha(.4f);
         new Thread(() -> {
             boolean r = false;
