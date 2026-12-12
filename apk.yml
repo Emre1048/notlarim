@@ -55,6 +55,7 @@ jobs:
             <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32" />
             <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="29" />
             <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+            <uses-permission android:name="android.permission.RECORD_AUDIO" />
             <uses-permission android:name="android.permission.INTERNET" />
             <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
             <uses-permission android:name="android.permission.USE_EXACT_ALARM" />
@@ -1692,6 +1693,76 @@ jobs:
                   @JavascriptInterface public int getZoom() { return getSharedPreferences("n", MODE_PRIVATE).getInt("zoom", 100); }
                   @JavascriptInterface public void setWidgetScale(String f) { getSharedPreferences("n", MODE_PRIVATE).edit().putString("wscale", f).apply(); Store.updateAll(MainActivity.this); }
                   @JavascriptInterface public String getWidgetScale() { return getSharedPreferences("n", MODE_PRIVATE).getString("wscale", "1"); }
+                  /* ---- 🎤 sürekli dinleme: 5 sn sessizlik ya da "gönder" deyince biter ---- */
+                  android.speech.SpeechRecognizer vSr; final StringBuilder vText = new StringBuilder(); long vLast, vStart; boolean vOn; String vPart = "";
+                  final android.os.Handler vH = new android.os.Handler(android.os.Looper.getMainLooper());
+                  void vJs(String json) { runOnUiThread(() -> web.evaluateJavascript("window.__kpVoice&&window.__kpVoice(" + json + ")", null)); }
+                  String vAll() { String a = vText.toString().trim(), p = vPart.trim(); return (a + (a.isEmpty() || p.isEmpty() ? "" : " ") + p).trim(); }
+                  void vEnd(boolean send) {
+                      if (!vOn) return; vOn = false; vH.removeCallbacksAndMessages(null);
+                      try { if (vSr != null) { vSr.cancel(); vSr.destroy(); } } catch (Exception e) { } vSr = null;
+                      String t = vAll().replaceAll("(?iu)\\s*gönder\\s*[.!]*$", "").trim(); vPart = "";
+                      try { vJs(new JSONObject().put("done", true).put("send", send && !t.isEmpty()).put("text", t).toString()); } catch (Exception e) { }
+                  }
+                  void vListen() {
+                      if (!vOn) return;
+                      try { if (vSr != null) vSr.destroy(); } catch (Exception e) { }
+                      vSr = android.speech.SpeechRecognizer.createSpeechRecognizer(MainActivity.this);
+                      vSr.setRecognitionListener(new android.speech.RecognitionListener() {
+                          public void onReadyForSpeech(Bundle p) { }
+                          public void onBeginningOfSpeech() { vLast = System.currentTimeMillis(); }
+                          public void onRmsChanged(float r) { if (r > 6) vLast = System.currentTimeMillis(); }
+                          public void onBufferReceived(byte[] b) { }
+                          public void onEndOfSpeech() { }
+                          public void onEvent(int t, Bundle p) { }
+                          public void onPartialResults(Bundle r) {
+                              java.util.ArrayList<String> m = r.getStringArrayList(android.speech.SpeechRecognizer.RESULTS_RECOGNITION);
+                              if (m != null && !m.isEmpty() && !m.get(0).trim().isEmpty()) { vPart = m.get(0); vLast = System.currentTimeMillis();
+                                  try { vJs(new JSONObject().put("text", vAll()).toString()); } catch (Exception e) { }
+                                  if (vAll().toLowerCase(Store.TR).matches("(?s).*\\bgönder\\W*$")) vEnd(true); }
+                          }
+                          public void onResults(Bundle r) {
+                              java.util.ArrayList<String> m = r.getStringArrayList(android.speech.SpeechRecognizer.RESULTS_RECOGNITION);
+                              String best = m != null && !m.isEmpty() ? m.get(0).trim() : "";
+                              vPart = ""; if (!best.isEmpty()) { if (vText.length() > 0) vText.append(' '); vText.append(best); vLast = System.currentTimeMillis(); }
+                              try { vJs(new JSONObject().put("text", vAll()).toString()); } catch (Exception e) { }
+                              if (vAll().toLowerCase(Store.TR).matches("(?s).*\\bgönder\\W*$")) { vEnd(true); return; }
+                              vH.postDelayed(() -> vListen(), 80);
+                          }
+                          public void onError(int e) {
+                              if (!vOn) return;
+                              if (e == android.speech.SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS) { vOn = false; vJs("{\"err\":\"izin\"}"); return; }
+                              vH.postDelayed(() -> vListen(), e == android.speech.SpeechRecognizer.ERROR_RECOGNIZER_BUSY ? 400 : 120);
+                          }
+                      });
+                      Intent in = new Intent(android.speech.RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
+                      in.putExtra(android.speech.RecognizerIntent.EXTRA_LANGUAGE_MODEL, android.speech.RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);
+                      in.putExtra(android.speech.RecognizerIntent.EXTRA_LANGUAGE, "tr-TR");
+                      in.putExtra(android.speech.RecognizerIntent.EXTRA_PARTIAL_RESULTS, true);
+                      in.putExtra(android.speech.RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 5000);
+                      in.putExtra(android.speech.RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 5000);
+                      in.putExtra(android.speech.RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, 60000);
+                      try { vSr.startListening(in); } catch (Exception x) { vH.postDelayed(() -> vListen(), 300); }
+                  }
+                  void vTick() {
+                      if (!vOn) return;
+                      long now = System.currentTimeMillis();
+                      if (!vAll().isEmpty() && now - vLast >= 5000) { vEnd(true); return; }
+                      if (vAll().isEmpty() && now - vStart >= 20000) { vEnd(false); return; }
+                      vH.postDelayed(this::vTick, 400);
+                  }
+                  @JavascriptInterface public void voiceStart() {
+                      runOnUiThread(() -> {
+                          if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != android.content.pm.PackageManager.PERMISSION_GRANTED) { requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO}, 7); vJs("{\"err\":\"izin\"}"); return; }
+                          if (!android.speech.SpeechRecognizer.isRecognitionAvailable(MainActivity.this)) { vJs("{\"err\":\"yok\"}"); return; }
+                          if (vOn) vEnd(false);
+                          vText.setLength(0); vPart = ""; vOn = true; vStart = vLast = System.currentTimeMillis();
+                          vJs("{\"started\":true}");
+                          vListen(); vH.postDelayed(this::vTick, 400);
+                      });
+                  }
+                  @JavascriptInterface public void voiceStop(boolean send) { runOnUiThread(() -> vEnd(send)); }
+                  @JavascriptInterface public boolean voiceLive() { return true; }
                   @JavascriptInterface public void linkPreview(String url, String id) {
                       new Thread(() -> {
                           JSONObject o = LinkPreview.fetch(MainActivity.this, url);
