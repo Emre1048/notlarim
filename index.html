@@ -2523,5 +2523,13 @@ if(hasPw())lockNow();
 })();
 </script>
 <!-- sürüm: 2026-12-11 19:45 -->
+<script>
+/* ===== hızlı asistan widget'ı: asistan anahtarlarını ve seçimini telefona da yaz ===== */
+(function(){var A=window.AndroidFS;if(!A||!A.aiSync)return;
+ function g(k){try{return localStorage.getItem(k)||''}catch(e){return ''}}
+ var last='';function sync(){try{var j=JSON.stringify({key:g('notlarim.apikey'),model:g('notlarim.model'),gkey:g('notlarim.gkey'),gmodel:g('notlarim.gmodel'),prov:g('notlarim.prov'),mode:g('nl.llm.mode')});if(j!==last){last=j;A.aiSync(j)}}catch(e){}}
+ try{var _s=aiSet;aiSet=function(){var r=_s.apply(this,arguments);setTimeout(sync,50);return r}}catch(e){}
+ addEventListener('storage',function(){setTimeout(sync,50)});addEventListener('androidpause',sync);setTimeout(sync,1500);setInterval(sync,30000)})();
+</script>
 </body>
 </html>
