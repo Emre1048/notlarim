@@ -60,6 +60,11 @@ jobs:
             <uses-permission android:name="android.permission.RECORD_AUDIO" />
             <uses-permission android:name="android.permission.INTERNET" />
             <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+            <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+            <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
+            <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
+            <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT" />
+            <uses-permission android:name="android.permission.VIBRATE" />
             <uses-permission android:name="android.permission.USE_EXACT_ALARM" />
             <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" android:maxSdkVersion="32" />
             <queries>
@@ -141,6 +146,9 @@ jobs:
               <service android:name=".LlmService" android:process=":llm" android:exported="false" />
               <uses-native-library android:name="libOpenCL.so" android:required="false" />
               <uses-native-library android:name="libvndksupport.so" android:required="false" />
+              <activity android:name=".VoiceNoteActivity" android:exported="false" android:theme="@style/Alt" android:excludeFromRecents="true" android:taskAffinity=".sesli"
+                  android:launchMode="singleTop" android:showWhenLocked="true" android:turnScreenOn="true" />
+              <service android:name=".WatchService" android:exported="false" android:foregroundServiceType="mediaPlayback" />
               <activity android:name=".AskActivity" android:exported="false" android:theme="@style/Alt" android:excludeFromRecents="true" android:taskAffinity=".sor"
                   android:windowSoftInputMode="adjustResize" />
               <receiver android:name=".AskWidget" android:exported="false" android:label="Notlarım: Hızlı asistan">
@@ -2259,7 +2267,7 @@ jobs:
                   final android.content.Context ac = getApplicationContext(); new android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(() -> { if (dirty) { dirty = false; Store.updateAll(ac); } }, 2500); }
 
               @Override
-              protected void onResume() { super.onResume(); Reminders.scheduleAsync(this); TgBot.pollAsync(this); if (web != null) web.evaluateJavascript("window.dispatchEvent(new Event('androidresume'))", null); }
+              protected void onResume() { super.onResume(); Reminders.scheduleAsync(this); TgBot.pollAsync(this); try { if (WatchService.on(this)) WatchService.set(this, true); } catch (Throwable t) { } if (web != null) web.evaluateJavascript("window.dispatchEvent(new Event('androidresume'))", null); }
 
               @Override
               public void onBackPressed() { if (web != null && web.canGoBack()) web.goBack(); else super.onBackPressed(); }
@@ -2278,6 +2286,11 @@ jobs:
                       if (!on) liveF().delete(); else liveCheck(true);
                   }
                   @JavascriptInterface public void liveCheckNow() { liveCheck(true); }
+                  /* ---- ⌚ saatten sesli not ---- */
+                  @JavascriptInterface public String watchStatus() { try { return new JSONObject().put("on", WatchService.on(MainActivity.this)).put("overlay", android.provider.Settings.canDrawOverlays(MainActivity.this)).toString(); } catch (Exception e) { return "{}"; } }
+                  @JavascriptInterface public void watchSet(boolean v) { runOnUiThread(() -> { if (v && android.os.Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED) requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, 8); if (v && checkSelfPermission(Manifest.permission.RECORD_AUDIO) != android.content.pm.PackageManager.PERMISSION_GRANTED) requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO}, 7); WatchService.set(MainActivity.this, v); }); }
+                  @JavascriptInterface public void watchOverlay() { runOnUiThread(() -> { try { startActivity(new Intent(android.provider.Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:" + getPackageName()))); } catch (Exception e) { } }); }
+                  @JavascriptInterface public void watchTest() { runOnUiThread(() -> startActivity(new Intent(MainActivity.this, VoiceNoteActivity.class))); }
                   /** Asistan anahtarları ve seçimi: hızlı asistan widget'ı (AskActivity) da kullanabilsin diye telefonda saklanır. */
                   @JavascriptInterface public void aiSync(String json) {
                       try { JSONObject o = new JSONObject(json); android.content.SharedPreferences.Editor e = getSharedPreferences("ai", MODE_PRIVATE).edit();
@@ -3325,6 +3338,7 @@ jobs:
                   final Context a = c.getApplicationContext();
                   final String action = intent.getAction();
                   try { if (Intent.ACTION_BOOT_COMPLETED.equals(action) || "android.intent.action.MY_PACKAGE_REPLACED".equals(action)) TgBot.schedule(a); } catch (Throwable t) { }
+                  try { if ((Intent.ACTION_BOOT_COMPLETED.equals(action) || "android.intent.action.MY_PACKAGE_REPLACED".equals(action)) && WatchService.on(a)) WatchService.set(a, true); } catch (Throwable t) { }
                   new Thread(() -> {
                       try {
                           if (ACT.equals(action)) {
