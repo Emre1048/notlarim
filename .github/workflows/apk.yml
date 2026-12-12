@@ -139,6 +139,8 @@ jobs:
               </receiver>
               <service android:name=".ListService" android:exported="false" android:permission="android.permission.BIND_REMOTEVIEWS" />
               <service android:name=".LlmService" android:process=":llm" android:exported="false" />
+              <uses-native-library android:name="libOpenCL.so" android:required="false" />
+              <uses-native-library android:name="libvndksupport.so" android:required="false" />
               <receiver android:name=".QuickWidget" android:exported="false" android:label="Notlarım: Hızlı ekle">
                 <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
                 <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_quick_info" />
@@ -2337,6 +2339,7 @@ jobs:
           object Llm {
               private var engine: Engine? = null
               private var path: String? = null
+              @JvmStatic var backendName: String = ""
 
               @JvmStatic @Synchronized
               fun ensure(modelPath: String, cache: String): String? {
@@ -2344,8 +2347,17 @@ jobs:
                       if (engine == null || path != modelPath) {
                           try { engine?.close() } catch (t: Throwable) { }
                           engine = null
-                          val e = Engine(EngineConfig(modelPath = modelPath, backend = Backend.CPU(), cacheDir = cache))
-                          runBlocking { e.initialize() }
+                          var e: Engine? = null
+                          try {
+                              val g = Engine(EngineConfig(modelPath = modelPath, backend = Backend.GPU(), cacheDir = cache))
+                              runBlocking { g.initialize() }
+                              e = g; backendName = "GPU"
+                          } catch (t: Throwable) { e = null }
+                          if (e == null) {
+                              val c = Engine(EngineConfig(modelPath = modelPath, backend = Backend.CPU(), cacheDir = cache))
+                              runBlocking { c.initialize() }
+                              e = c; backendName = "CPU"
+                          }
                           engine = e; path = modelPath
                       }
                       null
