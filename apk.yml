@@ -28,24 +28,26 @@ jobs:
           include ':app'
           EOF_NOTLARIM
           cat > "build.gradle" <<'EOF_NOTLARIM'
-          plugins { id 'com.android.application' version '8.5.2' apply false }
+          plugins { id 'com.android.application' version '8.5.2' apply false; id 'org.jetbrains.kotlin.android' version '2.0.21' apply false }
           EOF_NOTLARIM
           cat > "gradle.properties" <<'EOF_NOTLARIM'
           android.useAndroidX=true
+          android.suppressUnsupportedCompileSdk=35
           org.gradle.jvmargs=-Xmx2g
           EOF_NOTLARIM
           mkdir -p "app"
           cat > "app/build.gradle" <<'EOF_NOTLARIM'
-          plugins { id 'com.android.application' }
+          plugins { id 'com.android.application'; id 'org.jetbrains.kotlin.android' }
           android {
             namespace 'com.emre.notlarim'
-            compileSdk 34
+            compileSdk 35
             defaultConfig { applicationId 'com.emre.notlarim'; minSdk 26; targetSdk 34; versionCode((System.getenv('GITHUB_RUN_NUMBER') ?: '1') as Integer); versionName '1.' + (System.getenv('GITHUB_RUN_NUMBER') ?: '0') }
             signingConfigs { sabit { storeFile file('notlarim.jks'); storePassword 'notlarim123'; keyAlias 'notlarim'; keyPassword 'notlarim123' } }
             buildTypes { debug { signingConfig signingConfigs.sabit }; release { minifyEnabled false; signingConfig signingConfigs.sabit } }
             compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
+            kotlinOptions { jvmTarget = '17' }
           }
-          dependencies { implementation 'androidx.webkit:webkit:1.11.0'; implementation 'com.google.mlkit:text-recognition:16.0.1' }
+          dependencies { implementation 'androidx.webkit:webkit:1.11.0'; implementation 'com.google.mlkit:text-recognition:16.0.1'; implementation 'com.google.ai.edge.litertlm:litertlm-android:latest.release'; implementation 'org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1' }
           EOF_NOTLARIM
           mkdir -p "app/src/main"
           cat > "app/src/main/AndroidManifest.xml" <<'EOF_NOTLARIM'
@@ -1521,6 +1523,48 @@ jobs:
               }
           }
           EOF_NOTLARIM
+          cat > "app/src/main/java/com/emre/notlarim/Llm.kt" <<'EOF_NOTLARIM'
+          package com.emre.notlarim
+
+          import com.google.ai.edge.litertlm.*
+          import kotlinx.coroutines.runBlocking
+
+          /** Telefondaki offline model (LiteRT-LM). Java'dan çağrılır; tek iş parçacığında sırayla çalışır. */
+          object Llm {
+              private var engine: Engine? = null
+              private var path: String? = null
+
+              @JvmStatic @Synchronized
+              fun ensure(modelPath: String, cache: String): String? {
+                  return try {
+                      if (engine == null || path != modelPath) {
+                          try { engine?.close() } catch (t: Throwable) { }
+                          engine = null
+                          val e = Engine(EngineConfig(modelPath = modelPath, backend = Backend.CPU(), cacheDir = cache))
+                          runBlocking { e.initialize() }
+                          engine = e; path = modelPath
+                      }
+                      null
+                  } catch (t: Throwable) { engine = null; path = null; t.toString() }
+              }
+
+              @JvmStatic @Synchronized
+              fun ask(system: String, prompt: String): String {
+                  val e = engine ?: throw IllegalStateException("Model yüklenmedi")
+                  val cfg = ConversationConfig(
+                      systemInstruction = Contents.of(system),
+                      samplerConfig = SamplerConfig(topK = 40, topP = 0.95, temperature = 0.6)
+                  )
+                  e.createConversation(cfg).use { c ->
+                      val m = c.sendMessage(prompt)
+                      return m.toString()
+                  }
+              }
+
+              @JvmStatic @Synchronized
+              fun close() { try { engine?.close() } catch (t: Throwable) { }; engine = null; path = null }
+          }
+          EOF_NOTLARIM
           cat > "app/src/main/java/com/emre/notlarim/MainActivity.java" <<'EOF_NOTLARIM'
           package com.emre.notlarim;
 
@@ -1763,6 +1807,66 @@ jobs:
                   }
                   @JavascriptInterface public void voiceStop(boolean send) { runOnUiThread(() -> vEnd(send)); }
                   @JavascriptInterface public boolean voiceLive() { return true; }
+                  /* ---- 🧠 offline model: indir, seç, sor ---- */
+                  volatile boolean mDl; volatile long mDone, mTotal; volatile String mErr = "";
+                  File mDir() { File[] ds = getExternalFilesDirs(null); File d = null; for (File x : ds) if (x != null) d = x; File m = new File(d == null ? getFilesDir() : d, "model"); m.mkdirs(); return m; }
+                  String mPath() { return getSharedPreferences("n", MODE_PRIVATE).getString("llm_path", ""); }
+                  void mScan(File d, JSONArray out) { File[] fs = d == null ? null : d.listFiles(); if (fs == null) return; for (File f : fs) if (f.isFile() && f.getName().endsWith(".litertlm") && f.length() > 50_000_000L) try { out.put(new JSONObject().put("path", f.getAbsolutePath()).put("name", f.getName()).put("size", f.length())); } catch (Exception e) { } }
+                  @JavascriptInterface public String llmInfo() {
+                      try {
+                          JSONObject o = new JSONObject(); String p = mPath(); File f = new File(p);
+                          boolean ok = !p.isEmpty() && f.isFile() && f.length() > 50_000_000L;
+                          o.put("ready", ok && !mDl).put("path", p).put("name", f.getName()).put("size", ok ? f.length() : 0);
+                          o.put("downloading", mDl).put("done", mDone).put("total", mTotal).put("pct", mTotal > 0 ? (int) (mDone * 100 / mTotal) : 0).put("err", mErr).put("dir", mDir().getAbsolutePath());
+                          JSONArray found = new JSONArray(); mScan(mDir(), found); mScan(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), found); mScan(new File(Store.root(MainActivity.this), "Model"), found);
+                          o.put("found", found); return o.toString();
+                      } catch (Exception e) { return "{}"; }
+                  }
+                  @JavascriptInterface public void llmUse(String p) { getSharedPreferences("n", MODE_PRIVATE).edit().putString("llm_path", p).apply(); new Thread(Llm::close).start(); }
+                  @JavascriptInterface public void llmCancel() { mDl = false; }
+                  @JavascriptInterface public void llmDownload(String url, String name) {
+                      if (mDl) return; mDl = true; mErr = ""; mDone = 0; mTotal = 0;
+                      new Thread(() -> {
+                          File out = new File(mDir(), name), part = new File(mDir(), name + ".part");
+                          try {
+                              String u = url; java.net.HttpURLConnection c = null;
+                              for (int hop = 0; hop < 6; hop++) {
+                                  c = (java.net.HttpURLConnection) new java.net.URL(u).openConnection();
+                                  c.setInstanceFollowRedirects(false); c.setConnectTimeout(20000); c.setReadTimeout(60000);
+                                  if (part.exists() && part.length() > 0) c.setRequestProperty("Range", "bytes=" + part.length() + "-");
+                                  int code = c.getResponseCode();
+                                  if (code >= 300 && code < 400) { String loc = c.getHeaderField("Location"); c.disconnect(); u = new java.net.URL(new java.net.URL(u), loc).toString(); continue; }
+                                  break;
+                              }
+                              int code = c.getResponseCode();
+                              if (code != 200 && code != 206) throw new Exception("HTTP " + code);
+                              boolean resume = code == 206; long start = resume ? part.length() : 0;
+                              mTotal = start + c.getContentLengthLong(); mDone = start;
+                              try (InputStream in = c.getInputStream(); FileOutputStream fo = new FileOutputStream(part, resume)) {
+                                  byte[] b = new byte[1 << 16]; int n;
+                                  while ((n = in.read(b)) > 0) { if (!mDl) throw new Exception("durduruldu"); fo.write(b, 0, n); mDone += n; }
+                              }
+                              if (out.exists()) out.delete();
+                              if (!part.renameTo(out)) throw new Exception("dosya taşınamadı");
+                              getSharedPreferences("n", MODE_PRIVATE).edit().putString("llm_path", out.getAbsolutePath()).apply();
+                          } catch (Exception e) { mErr = e.getMessage() == null ? e.toString() : e.getMessage(); }
+                          mDl = false;
+                      }).start();
+                  }
+                  @JavascriptInterface public void llmAsk(String id, String system, String prompt) {
+                      new Thread(() -> {
+                          String res = null, err = null;
+                          try {
+                              String p = mPath();
+                              if (p.isEmpty() || !new File(p).isFile()) throw new Exception("Telefonda model yok (Ayarlar → Offline yapay zekâ)");
+                              String e = Llm.ensure(p, getCacheDir().getAbsolutePath());
+                              if (e != null) throw new Exception("Model açılamadı: " + e);
+                              res = Llm.ask(system == null ? "" : system, prompt == null ? "" : prompt);
+                          } catch (Throwable t) { err = t.getMessage() == null ? t.toString() : t.getMessage(); }
+                          final String js = "window.__llmDone&&window.__llmDone(" + JSONObject.quote(id) + "," + (res == null ? "null" : JSONObject.quote(res)) + "," + (err == null ? "null" : JSONObject.quote(err)) + ")";
+                          runOnUiThread(() -> web.evaluateJavascript(js, null));
+                      }).start();
+                  }
                   @JavascriptInterface public void linkPreview(String url, String id) {
                       new Thread(() -> {
                           JSONObject o = LinkPreview.fetch(MainActivity.this, url);
