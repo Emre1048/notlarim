@@ -3782,6 +3782,7 @@ jobs:
               }
           }
           EOF_NOTLARIM
+          mkdir -p app/src/main/res/layout app/src/main/res/drawable app/src/main/res/xml
           cat > "app/src/main/res/layout/widget_ask.xml" <<'EOF_NOTLARIM'
           <?xml version="1.0" encoding="utf-8"?>
           <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android" android:id="@+id/a_root" android:layout_width="match_parent" android:layout_height="match_parent"
