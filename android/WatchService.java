@@ -87,7 +87,12 @@ public class WatchService extends Service {
     @Override public int onStartCommand(Intent i, int f, int id) {
         if (i != null && "off".equals(i.getAction())) { getSharedPreferences("n", MODE_PRIVATE).edit().putBoolean("watch_on", false).apply(); stopForeground(true); stopSelf(); return START_NOT_STICKY; }
         try {
-            if (Build.VERSION.SDK_INT >= 29) startForeground(70, note(), ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK); else startForeground(70, note());
+            micFgs = false;
+            if (Build.VERSION.SDK_INT >= 30) {
+                // mikrofon türü: telefon cepteyken de dinleyebilmek için (uygulama açıkken başlatılınca izin verilir)
+                try { startForeground(70, note(), ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK | ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE); micFgs = true; }
+                catch (Throwable t) { startForeground(70, note(), ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK); }
+            } else if (Build.VERSION.SDK_INT >= 29) { startForeground(70, note(), ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK); micFgs = true; } else { startForeground(70, note()); micFgs = true; }
         } catch (Throwable t) { stopSelf(); return START_NOT_STICKY; }
         if (at == null) silence();
         ms.setActive(true);
@@ -96,6 +101,9 @@ public class WatchService extends Service {
 
     void fire() {
         long now = System.currentTimeMillis(); if (now - lastFire < 1500) return; lastFire = now;
+        if (vOn) { vEnd(true); return; }   // dinlerken tekrar basınca hemen kaydet
+        // dokunmaya gerek yok: telefon cepte/kilitliyken bile hemen dinlemeye başlar
+        if (vStart()) return;
         Intent a = new Intent(this, VoiceNoteActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP);
         boolean can = Build.VERSION.SDK_INT < 23 || Settings.canDrawOverlays(this);
         if (can) { try { startActivity(a); return; } catch (Throwable t) { } }
@@ -107,7 +115,89 @@ public class WatchService extends Service {
         ((NotificationManager) getSystemService(NOTIFICATION_SERVICE)).notify(74, b.build());
     }
 
+    /* ---------- arka planda dinleme: titreşim → konuş → 5 sn sessizlik ya da "kaydet" → Pano'ya kaydet → iki titreşim ---------- */
+    final android.os.Handler vh = new android.os.Handler(android.os.Looper.getMainLooper());
+    android.speech.SpeechRecognizer sr; final StringBuilder vAll = new StringBuilder(); String vPart = ""; long vLast, vSt; boolean vOn, micFgs;
+    static final java.util.Locale TR = new java.util.Locale("tr", "TR");
+    void buzz(long... pat) { try { android.os.Vibrator v = (android.os.Vibrator) getSystemService(VIBRATOR_SERVICE); long[] w = new long[pat.length + 1]; System.arraycopy(pat, 0, w, 1, pat.length); v.vibrate(android.os.VibrationEffect.createWaveform(w, -1)); } catch (Throwable t) { } }
+    String vText() { String a = vAll.toString().trim(), p = vPart.trim(); return (a + (a.isEmpty() || p.isEmpty() ? "" : " ") + p).trim(); }
+    void status(String title, String text) {
+        Intent ai = new Intent(this, VoiceNoteActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        PendingIntent pi = PendingIntent.getActivity(this, 71, ai, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+        Notification.Builder b = Build.VERSION.SDK_INT >= 26 ? new Notification.Builder(this, "saat_ac") : new Notification.Builder(this);
+        b.setSmallIcon(android.R.drawable.ic_btn_speak_now).setContentTitle(title).setContentText(text).setStyle(new Notification.BigTextStyle().bigText(text))
+                .setContentIntent(pi).setVisibility(Notification.VISIBILITY_PUBLIC).setOnlyAlertOnce(true).setAutoCancel(true);
+        ((NotificationManager) getSystemService(NOTIFICATION_SERVICE)).notify(75, b.build());
+    }
+    boolean vStart() {
+        if (checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) != android.content.pm.PackageManager.PERMISSION_GRANTED) return false;
+        if (!android.speech.SpeechRecognizer.isRecognitionAvailable(this)) return false;
+        if (!micFgs) return false;
+        vAll.setLength(0); vPart = ""; vOn = true; vSt = vLast = System.currentTimeMillis();
+        buzz(120); status("🔴 Dinliyorum", "Konuş — 5 sn susunca ya da “kaydet” deyince kaydederim");
+        vListen(); vh.postDelayed(this::vTick, 400);
+        return true;
+    }
+    void vEnd(boolean keep) {
+        if (!vOn) return; vOn = false; vh.removeCallbacksAndMessages(null);
+        try { if (sr != null) { sr.cancel(); sr.destroy(); } } catch (Throwable e) { } sr = null;
+        final String t = vText().replaceAll("(?iu)\\s*(kaydet|gönder)\\s*[.!]*$", "").trim(); vPart = "";
+        if (!keep || t.isEmpty()) { buzz(40, 80, 40); ((NotificationManager) getSystemService(NOTIFICATION_SERVICE)).cancel(75); return; }
+        new Thread(() -> {
+            boolean ok = false;
+            try { Store.lastMsg = null; ok = Store.smartAdd(this, t, Store.index(this)); Store.updateAll(this); Reminders.scheduleAsync(this); } catch (Throwable e) { }
+            final boolean r = ok;
+            vh.post(() -> { if (r) { buzz(60, 90, 60); status("✓ " + (Store.lastMsg != null ? Store.lastMsg : "Kaydedildi"), t); } else { buzz(400); status("Kaydedilemedi", "Uygulamayı bir kez açıp dosya iznini ver: " + t); } });
+        }).start();
+    }
+    void vListen() {
+        if (!vOn) return;
+        try { if (sr != null) sr.destroy(); } catch (Throwable e) { }
+        sr = android.speech.SpeechRecognizer.createSpeechRecognizer(this);
+        sr.setRecognitionListener(new android.speech.RecognitionListener() {
+            public void onReadyForSpeech(android.os.Bundle p) { }
+            public void onBeginningOfSpeech() { vLast = System.currentTimeMillis(); }
+            public void onRmsChanged(float r) { if (r > 6) vLast = System.currentTimeMillis(); }
+            public void onBufferReceived(byte[] b) { }
+            public void onEndOfSpeech() { }
+            public void onEvent(int t, android.os.Bundle p) { }
+            public void onPartialResults(android.os.Bundle r) {
+                java.util.ArrayList<String> m = r.getStringArrayList(android.speech.SpeechRecognizer.RESULTS_RECOGNITION);
+                if (m != null && !m.isEmpty() && !m.get(0).trim().isEmpty()) { vPart = m.get(0); vLast = System.currentTimeMillis(); status("🔴 Dinliyorum", vText());
+                    if (vText().toLowerCase(TR).matches("(?s).*\\b(kaydet|gönder)\\W*$")) vEnd(true); }
+            }
+            public void onResults(android.os.Bundle r) {
+                java.util.ArrayList<String> m = r.getStringArrayList(android.speech.SpeechRecognizer.RESULTS_RECOGNITION);
+                String best = m != null && !m.isEmpty() ? m.get(0).trim() : "";
+                vPart = ""; if (!best.isEmpty()) { if (vAll.length() > 0) vAll.append(' '); vAll.append(best); vLast = System.currentTimeMillis(); }
+                if (vText().toLowerCase(TR).matches("(?s).*\\b(kaydet|gönder)\\W*$")) { vEnd(true); return; }
+                vh.postDelayed(() -> vListen(), 80);
+            }
+            public void onError(int e) {
+                if (!vOn) return;
+                if (e == android.speech.SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS) { vOn = false; buzz(400); status("Mikrofon izni yok", "Notlarım'ı açıp mikrofon iznini ver"); return; }
+                vh.postDelayed(() -> vListen(), e == android.speech.SpeechRecognizer.ERROR_RECOGNIZER_BUSY ? 400 : 120);
+            }
+        });
+        Intent in = new Intent(android.speech.RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
+        in.putExtra(android.speech.RecognizerIntent.EXTRA_LANGUAGE_MODEL, android.speech.RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);
+        in.putExtra(android.speech.RecognizerIntent.EXTRA_LANGUAGE, "tr-TR");
+        in.putExtra(android.speech.RecognizerIntent.EXTRA_PARTIAL_RESULTS, true);
+        in.putExtra(android.speech.RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 5000);
+        in.putExtra(android.speech.RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 5000);
+        in.putExtra(android.speech.RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, 60000);
+        try { sr.startListening(in); } catch (Throwable x) { vh.postDelayed(() -> vListen(), 300); }
+    }
+    void vTick() {
+        if (!vOn) return;
+        long now = System.currentTimeMillis();
+        if (!vText().isEmpty() && now - vLast >= 5000) { vEnd(true); return; }
+        if (vText().isEmpty() && now - vSt >= 15000) { vEnd(false); return; }
+        vh.postDelayed(this::vTick, 400);
+    }
+
     @Override public void onDestroy() {
+        vOn = false; vh.removeCallbacksAndMessages(null); try { if (sr != null) sr.destroy(); } catch (Throwable t) { }
         try { if (at != null) { at.stop(); at.release(); } } catch (Throwable t) { }
         try { ms.setActive(false); ms.release(); } catch (Throwable t) { }
         super.onDestroy();
