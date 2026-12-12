@@ -865,18 +865,20 @@ window.nlLlmDraw=nlLlmDraw;function nlLlmDraw(){var el=document.getElementById('
  var mm=document.getElementById('nlllmm');if(mm)mm.onclick=function(e){var b=e.target.closest('[data-m]');if(!b)return;aiSet('nl.llm.mode',b.dataset.m==='auto'?'':b.dataset.m);nlLlmDraw()};
  var t=document.getElementById('nlllmt');if(t)t.onclick=function(){var q=(document.getElementById('nlllmq').value||'').trim();if(!q)return;var o=document.getElementById('nlllmo');o.textContent='Düşünüyor… (ilk soruda model açılırken 10–30 sn sürebilir)';var t0=Date.now();llmSample(q,{}).then(function(r){o.textContent=r.text+'\n\n('+Math.round((Date.now()-t0)/1000)+' sn)'},function(e){o.textContent='Hata: '+e.message})};
  if(i.downloading&&document.body.contains(el))setTimeout(nlLlmDraw,1000)}
-var LLMQ={};window.__llmDone=function(id,res,err){var p=LLMQ[id];if(!p)return;delete LLMQ[id];if(err)p.rej(aiErr(err,'llm'));else p.res(res||'')};
+var LLMQ={};window.__llmProg=function(id,st,t){var p=LLMQ[id];if(!p||!p.o||!p.o.onText)return;try{p.o.onText({text:t?t:(st==='load'?'⏳ Telefondaki model açılıyor… (ilk seferde 30 sn – 1 dk sürebilir)':'✍️ Telefondaki model yazıyor…')})}catch(x){}};window.__llmDone=function(id,res,err){var p=LLMQ[id];if(!p)return;delete LLMQ[id];if(err)p.rej(aiErr(err,'llm'));else p.res(res||'')};
 function llmText(input){var t=llmText0(input);if(t.length>6000)t=t.slice(0,1800)+'\n…(notların bir kısmı telefondaki model için kısaltıldı)…\n'+t.slice(-4000);return t}
 function llmText0(input){if(typeof input==='string')return input;return (input||[]).map(function(m){var c=typeof m.content==='string'?m.content:(m.content||[]).filter(function(b){return b.type==='text'}).map(function(b){return b.text}).join('\n');return (m.role==='assistant'?'Asistan: ':'')+c}).join('\n\n')}
 async function llmSample(input,o){var A=window.AndroidFS;if(!A||!A.llmAsk)throw aiErr('Bu özellik için yeni APK gerekiyor','llm');var id='q'+Date.now()+Math.random().toString(36).slice(2,6);
  var sys='Sen Notlarım uygulamasındaki yardımcı asistansın. Her zaman Türkçe, kısa ve net cevap ver. Gereksiz giriş ya da kapanış cümlesi yazma.';
- var txt=await new Promise(function(res,rej){LLMQ[id]={res:res,rej:rej};A.llmAsk(id,sys,llmText(input));setTimeout(function(){if(LLMQ[id]){delete LLMQ[id];rej(aiErr('Telefondaki model 3 dakika içinde cevap vermedi. Telefon belleği yetmiyor olabilir; arka plandaki uygulamaları kapatıp tekrar dene.','llm_timeout'))}},180000)});
+ var txt=await new Promise(function(res,rej){LLMQ[id]={res:res,rej:rej,o:o};A.llmAsk(id,sys,llmText(input));setTimeout(function(){if(LLMQ[id]){delete LLMQ[id];rej(aiErr('Telefondaki model 3 dakika içinde cevap vermedi. Telefon belleği yetmiyor olabilir; arka plandaki uygulamaları kapatıp tekrar dene.','llm_timeout'))}},180000)});
  txt=String(txt||'').trim();if(o&&o.onText)try{o.onText({text:txt})}catch(x){}return{text:txt,offline:true}}
 var _apiSampleOnline=apiSample;
 apiSample=async function(input,o){o=o||{};var i=llmInfo(),ready=!!(i&&i.ready),ab=function(e){return (o.signal&&o.signal.aborted)||(e&&e.name==='AbortError')};
- if(ready&&(llmMode()==='always'||navigator.onLine===false)){note('📱 Telefondaki model cevaplıyor…');
-  try{return await llmSample(input,o)}catch(e){if(ab(e)||navigator.onLine===false)throw e;note('📱 Telefondaki model cevap veremedi, Claude’a soruluyor…');return _apiSampleOnline(input,o)}}
- try{return await _apiSampleOnline(input,o)}catch(e){if(!ready||ab(e))throw e;note('Claude cevap veremedi, 📱 telefondaki model cevaplıyor…');return llmSample(input,o)}};
+ var st=function(t){if(o.onText)try{o.onText({text:t})}catch(x){}},why=function(e){return String(e&&e.message||e||'bilinmeyen hata').slice(0,160)};
+ if(ready&&(llmMode()==='always'||navigator.onLine===false)){st('📱 Telefondaki modele soruluyor…');
+  try{return await llmSample(input,o)}catch(e){if(ab(e)||navigator.onLine===false)throw e;st('📱 Telefondaki model cevap veremedi ('+why(e)+'). ☁ Claude’a soruluyor…');return _apiSampleOnline(input,o)}}
+ st('☁ Claude’a soruluyor…');
+ try{return await _apiSampleOnline(input,o)}catch(e){if(!ready||ab(e))throw e;st('☁ Claude cevap veremedi ('+why(e)+'). 📱 Telefondaki modele soruluyor…');return llmSample(input,o)}};
 async function claudeSample(input,o){o=o||{};var key=aiGet(AIK,'');if(!key)throw aiErr('Önce Claude API anahtarını gir (Ayarlar)','no_key');
  var msgs=typeof input==='string'?[{role:'user',content:input}]:(input||[]).map(function(m){return{role:m.role,content:m.content}});
  var tools=o.tools||[],T=tools.map(function(t){return{name:t.name,description:t.description||'',input_schema:t.inputSchema||t.input_schema||{type:'object',properties:{}}}});

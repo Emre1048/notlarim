@@ -2328,6 +2328,23 @@ jobs:
                   }
               }
 
+              fun interface Chunk { fun on(t: String) }
+
+              /** Cevabı parça parça üretir; her parçada şimdiye kadarki metni cb'ye verir. */
+              @JvmStatic @Synchronized
+              fun askStream(system: String, prompt: String, cb: Chunk): String {
+                  val e = engine ?: throw IllegalStateException("Model yüklenmedi")
+                  val cfg = ConversationConfig(
+                      systemInstruction = Contents.of(system),
+                      samplerConfig = SamplerConfig(topK = 40, topP = 0.95, temperature = 0.6)
+                  )
+                  val sb = StringBuilder()
+                  e.createConversation(cfg).use { c ->
+                      runBlocking { c.sendMessageAsync(prompt).collect { m -> sb.append(m.toString()); cb.on(sb.toString()) } }
+                  }
+                  return sb.toString()
+              }
+
               @JvmStatic @Synchronized
               fun close() { try { engine?.close() } catch (t: Throwable) { }; engine = null; path = null }
           }
@@ -2762,15 +2779,22 @@ jobs:
                       }
                       mSp().edit().putLong("llm_dl", id).putString("llm_err", id < 0 ? "indirme başlatılamadı: " + err : "").apply();
                   }
+                  void mProg(String id, String stage, String text) {
+                      final String js = "window.__llmProg&&window.__llmProg(" + JSONObject.quote(id) + "," + JSONObject.quote(stage) + "," + (text == null ? "null" : JSONObject.quote(text)) + ")";
+                      runOnUiThread(() -> web.evaluateJavascript(js, null));
+                  }
                   @JavascriptInterface public void llmAsk(String id, String system, String prompt) {
                       new Thread(() -> {
                           String res = null, err = null;
                           try {
                               String p = mPath();
                               if (p.isEmpty() || !new File(p).isFile()) throw new Exception("Telefonda model yok (Ayarlar → Offline yapay zekâ)");
+                              mProg(id, "load", null);
                               String e = Llm.ensure(p, getCacheDir().getAbsolutePath());
                               if (e != null) throw new Exception("Model açılamadı: " + e);
-                              res = Llm.ask(system == null ? "" : system, prompt == null ? "" : prompt);
+                              mProg(id, "gen", null);
+                              final long[] last = {0};
+                              res = Llm.askStream(system == null ? "" : system, prompt == null ? "" : prompt, t -> { long now = System.currentTimeMillis(); if (now - last[0] > 250) { last[0] = now; mProg(id, "gen", t); } });
                           } catch (Throwable t) { err = t.getMessage() == null ? t.toString() : t.getMessage(); }
                           final String js = "window.__llmDone&&window.__llmDone(" + JSONObject.quote(id) + "," + (res == null ? "null" : JSONObject.quote(res)) + "," + (err == null ? "null" : JSONObject.quote(err)) + ")";
                           runOnUiThread(() -> web.evaluateJavascript(js, null));
