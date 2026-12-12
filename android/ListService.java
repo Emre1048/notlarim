@@ -26,7 +26,7 @@ public class ListService extends RemoteViewsService {
     }
 
     /** Liste satırı: başlık (h) ya da sonuç. */
-    static class Row { boolean head, photo, sub; int depth; String title, snip, path, tab, file, tid, line, big, col, ckey; int pri = 4, lvl = 0; }
+    static class Row { String ymd = ""; boolean head, photo, sub; int depth; String title, snip, path, tab, file, tid, line, big, col, ckey; int pri = 4, lvl = 0; }
 
     static CharSequence hl(String s, String q) {
         if (s == null) return "";
@@ -62,7 +62,7 @@ public class ListService extends RemoteViewsService {
         @Override public long getItemId(int p) {
             if (p >= rows.size()) return p;
             Row r = rows.get(p);
-            long h = java.util.Objects.hash(kind, r.head, r.title, r.snip, r.tid, r.path, r.big, r.col, r.pri, r.lvl, sc, dark, compact, q);
+            long h = java.util.Objects.hash(kind, r.ymd, r.head, r.title, r.snip, r.tid, r.path, r.big, r.col, r.pri, r.lvl, sc, dark, compact, q);
             return (h << 12) ^ p;
         }
         @Override public boolean hasStableIds() { return true; }
@@ -132,7 +132,7 @@ public class ListService extends RemoteViewsService {
                     }
                 } else if (kind.equals("counters")) {
                     for (Store.Counter k : Store.counters(c)) {
-                        Row r = new Row(); r.title = (k.pin ? "📌 " : "") + k.title; r.big = k.big; r.snip = k.sub; r.tab = k.path != null ? "pano" : "sayaclar"; r.path = k.path; out.add(r);
+                        Row r = new Row(); r.title = (k.pin ? "📌 " : "") + k.title; r.big = k.big; r.ymd = k.ymd == null ? "" : k.ymd; r.snip = k.sub; r.tab = k.path != null ? "pano" : "sayaclar"; r.path = k.path; out.add(r);
                     }
                 } else if (kind.equals("kalan")) {
                     for (String[] z : Store.zen9(c)) if (!z[2].equals("1")) {
@@ -355,6 +355,8 @@ public class ListService extends RemoteViewsService {
                 v.setTextViewText(R.id.n_big, r.big);
                 v.setTextViewText(R.id.n_title, r.title);
                 v.setTextViewText(R.id.n_sub, r.snip);
+                v.setTextViewText(R.id.n_ymd, r.ymd); v.setViewVisibility(R.id.n_ymd, r.ymd.isEmpty() ? View.GONE : View.VISIBLE);
+                v.setTextViewTextSize(R.id.n_ymd, TypedValue.COMPLEX_UNIT_SP, 12 * sc);
                 v.setTextViewTextSize(R.id.n_big, TypedValue.COMPLEX_UNIT_SP, 15 * sc);
                 v.setTextViewTextSize(R.id.n_title, TypedValue.COMPLEX_UNIT_SP, 14 * sc);
                 v.setTextViewTextSize(R.id.n_sub, TypedValue.COMPLEX_UNIT_SP, 12 * sc);

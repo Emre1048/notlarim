@@ -976,7 +976,7 @@ jobs:
                   List<Cards.Card> due = Cards.queue(c);
                   Cards.Card k = pick(c, due);
                   boolean show = c.getSharedPreferences("n", Context.MODE_PRIVATE).getBoolean("card_show", false);
-                  boolean armed = System.currentTimeMillis() - c.getSharedPreferences("n", Context.MODE_PRIVATE).getLong("card_del_arm", 0) < 3500;
+                  boolean armed = System.currentTimeMillis() - c.getSharedPreferences("n", Context.MODE_PRIVATE).getLong("card_del_arm", 0) < 5000;
                   float sc = Store.scale(c);
                   RemoteViews v = new RemoteViews(c.getPackageName(), R.layout.widget_cards);
                   String dk = Cards.deck(c);
@@ -1043,15 +1043,14 @@ jobs:
                               if (REF.equals(a)) { /* sadece yeniden oku */ }
                               else if (DEL.equals(a)) {
                                   long now = System.currentTimeMillis();
-                                  if (now - sp.getLong("card_del_arm", 0) < 3500) {
+                                  if (now - sp.getLong("card_del_arm", 0) < 5000) {
                                       Cards.Card k = pick(ac, Cards.queue(ac));
                                       if (k != null) Cards.delete(ac, k);
                                       sp.edit().putLong("card_del_arm", 0).putString("card_key", "").putBoolean("card_show", false).apply();
                                   } else {
                                       sp.edit().putLong("card_del_arm", now).apply();
-                                      AppWidgetManager m0 = AppWidgetManager.getInstance(ac);
-                                      onUpdate(ac, m0, m0.getAppWidgetIds(new ComponentName(ac, CardWidget.class)));
-                                      try { Thread.sleep(3600); } catch (InterruptedException ie) { }
+                                      // 5 sn sonra "tekrar bas" yazısını geri almak için yenile (bekleme yok: ikinci basış hemen işlensin)
+                                      try { ((android.app.AlarmManager) ac.getSystemService(Context.ALARM_SERVICE)).set(android.app.AlarmManager.RTC, now + 5200, W.bc(ac, CardWidget.class, REF, 70, null)); } catch (Throwable t) { }
                                   }
                               }
                               else if (SHOW.equals(a)) sp.edit().putBoolean("card_show", !sp.getBoolean("card_show", false)).apply();
@@ -4453,7 +4452,7 @@ jobs:
               }
 
               /* ---------- sayaçlar ---------- */
-              static class Counter { String kind, title, date, next, what, big, sub, path; int ord; boolean pin; }
+              static class Counter { String ymd = "";  String kind, title, date, next, what, big, sub, path; int ord; boolean pin; }
 
               /* ---------- Sayaçlar: Pano notlarındaki #doğumgünü / #yıldönümü / #gerisayım (#sayaç) / #günsayacı satırları ----------
                  Etiket satırdaysa o satır, notun kendisindeyse notun tüm tarihli satırları sayaç olur (Pano ile aynı kural). */
@@ -4506,19 +4505,19 @@ jobs:
                   if (kind.equals("since")) {
                       Calendar d0 = ymd(d[0] > 0 ? d[0] : ty, d[1], d[2]); if (d[0] == 0 && d0.after(t)) d0 = ymd(ty - 1, d[1], d[2]);
                       long n = Math.max(0, days(t, d0));
-                      x.date = fm.format(d0.getTime()); x.big = n + " gün"; x.ord = 10000000; x.next = null; x.sub = (n >= 30 ? ymdTxt(d0, t) + " · " : "") + "⌛ " + trDate(d0, true) + " tarihinden beri";
+                      x.date = fm.format(d0.getTime()); x.big = n + " gün"; x.ord = 10000000; x.next = null; x.ymd = n >= 30 ? ymdTxt(d0, t) : ""; x.sub = "⌛ " + trDate(d0, true) + " tarihinden beri";
                   } else if (kind.equals("countdown")) {
                       Calendar d0 = ymd(d[0] > 0 ? d[0] : ty, d[1], d[2]); if (d[0] == 0 && d0.before(t)) d0 = ymd(ty + 1, d[1], d[2]);
                       long n = days(d0, t);
                       x.date = fm.format(d0.getTime()); x.big = n == 0 ? "Bugün" : Math.abs(n) + " gün " + (n > 0 ? "kaldı" : "geçti");
-                      x.ord = n < 0 ? 100000000 : (int) n; x.next = n >= 0 ? x.date : null; x.sub = (Math.abs(n) >= 30 ? ymdTxt(d0, t) + " · " : "") + "⏳ " + trDate(d0, true);
+                      x.ord = n < 0 ? 100000000 : (int) n; x.next = n >= 0 ? x.date : null; x.ymd = Math.abs(n) >= 30 ? ymdTxt(d0, t) : ""; x.sub = "⏳ " + trDate(d0, true);
                   } else {
                       Calendar nx = ymd(ty, d[1], d[2]); if (nx.before(t)) nx = ymd(ty + 1, d[1], d[2]);
                       long n = days(nx, t); int age = d[0] > 0 ? nx.get(Calendar.YEAR) - d[0] : 0;
                       x.date = d[0] > 0 ? fm.format(ymd(d[0], d[1], d[2]).getTime()) : fm.format(nx.getTime());
                       x.what = age <= 0 ? "" : kind.equals("birthday") ? (n == 0 ? age + " yaşına girdi" : age + " yaşına giriyor") : age + ". yıl dönümü";
                       x.big = n == 0 ? "Bugün" : n + " gün kaldı"; x.ord = (int) n; x.next = fm.format(nx.getTime());
-                      x.sub = (n >= 30 ? ymdTxt(nx, t) + " · " : "") + (kind.equals("birthday") ? "🎂 " : "💍 ") + (x.what.isEmpty() ? "" : x.what + " · ") + trDate(nx, false);
+                      x.ymd = n >= 30 ? ymdTxt(nx, t) : ""; x.sub = (kind.equals("birthday") ? "🎂 " : "💍 ") + (x.what.isEmpty() ? "" : x.what + " · ") + trDate(nx, false);
                   }
                   return x;
               }
@@ -4538,6 +4537,8 @@ jobs:
                       if (!raw.contains("#") && !raw.contains("tags:")) continue;
                       String lb = body.toLowerCase(TR);
                       for (String tg : fmTags(raw)) { String k = ckind(tg); if (k != null && !lb.contains("#" + tg.toLowerCase(TR))) { nk = k; break; } }
+                      // tek başına etiket satırı (ör. "Tatil, 15.08.2027" altında "#gerisayım") → notun tamamı o tür
+                      if (nk == null) for (String l : body.split("\n")) { if (!l.trim().matches("(#[\\p{L}\\p{N}_\\-/]+\\s*)+")) continue; for (String tg : l.trim().split("\\s+")) { String k = ckind(tg.substring(1)); if (k != null) { nk = k; break; } } if (nk != null) break; }
                       for (String l : body.split("\n")) {
                           String k = lineKind(l); if (k == null) k = nk; if (k == null) continue;
                           Counter x = cntItem(l, k, f.getAbsolutePath()); if (x != null) out.add(x);
@@ -5780,8 +5781,12 @@ jobs:
             <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal" android:gravity="center_vertical">
               <TextView android:id="@+id/n_title" android:layout_width="0dp" android:layout_weight="1" android:layout_height="wrap_content" android:textColor="#FFFFFF"
                   android:textSize="14sp" android:textStyle="bold" android:maxLines="1" android:ellipsize="end"/>
-              <TextView android:id="@+id/n_big" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginStart="8dp"
-                  android:textColor="#FDE047" android:textSize="15sp" android:textStyle="bold"/>
+              <LinearLayout android:layout_width="wrap_content" android:layout_height="wrap_content" android:orientation="vertical" android:gravity="end" android:layout_marginStart="8dp">
+                <TextView android:id="@+id/n_big" android:layout_width="wrap_content" android:layout_height="wrap_content"
+                    android:textColor="#FDE047" android:textSize="15sp" android:textStyle="bold"/>
+                <TextView android:id="@+id/n_ymd" android:layout_width="wrap_content" android:layout_height="wrap_content"
+                    android:textColor="#FFF3B0" android:textSize="12sp" android:visibility="gone"/>
+              </LinearLayout>
             </LinearLayout>
             <TextView android:id="@+id/n_sub" android:layout_width="match_parent" android:layout_height="wrap_content" android:textColor="#CFC8E3" android:textSize="12sp"
                 android:maxLines="1" android:ellipsize="end" android:layout_marginTop="2dp"/>
