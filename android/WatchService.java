@@ -154,7 +154,7 @@ public class WatchService extends Service {
         }
         new Thread(() -> {
             boolean ok = false;
-            try { Store.lastMsg = null; ok = Store.smartAdd(this, t, Store.index(this)); Store.updateAll(this); Reminders.scheduleAsync(this); } catch (Throwable e) { }
+            try { Store.lastMsg = null; ok = Store.smartAdd(this, InputActivity.voiceShape(t), Store.index(this)); Store.updateAll(this); Reminders.scheduleAsync(this); } catch (Throwable e) { }
             final boolean r = ok;
             vh.post(() -> { if (r) { buzz(60, 90, 60); status("✓ " + (Store.lastMsg != null ? Store.lastMsg : "Kaydedildi"), t); } else { buzz(400); status("Kaydedilemedi", "Uygulamayı bir kez açıp dosya iznini ver: " + t); } });
         }).start();

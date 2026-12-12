@@ -90,7 +90,7 @@ public class VoiceNoteActivity extends Activity {
         saved = true; head.setText("✓ Kaydediliyor…"); save.setAlpha(.4f);
         new Thread(() -> {
             boolean r = false;
-            try { Store.lastMsg = null; r = Store.smartAdd(this, t, Store.index(this)); Store.updateAll(this); Reminders.scheduleAsync(this); } catch (Throwable e) { }
+            try { Store.lastMsg = null; r = Store.smartAdd(this, InputActivity.voiceShape(t), Store.index(this)); Store.updateAll(this); Reminders.scheduleAsync(this); } catch (Throwable e) { }
             final boolean ok = r;
             h.post(() -> {
                 Toast.makeText(this, ok ? "✓ " + (Store.lastMsg != null ? Store.lastMsg : "Kaydedildi") : "Kaydedilemedi: dosya izni gerekiyor, uygulamayı bir kez aç", Toast.LENGTH_LONG).show();
