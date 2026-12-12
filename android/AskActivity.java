@@ -50,12 +50,14 @@ public class AskActivity extends Activity {
     boolean busy;
 
     int px(float v) { return Math.round(v * dp); }
+    /** widget 🎤, ya da notlarim://sor bağlantısı (Google Asistan / Bixby / kısayol) → hemen dinle */
+    boolean wantVoice() { android.net.Uri u = getIntent().getData(); return getIntent().getBooleanExtra("voice", false) || (u != null && "sor".equals(u.getHost())); }
     GradientDrawable round(int color, float r) { GradientDrawable g = new GradientDrawable(); g.setColor(color); g.setCornerRadius(px(r)); return g; }
     SharedPreferences ai() { return getSharedPreferences("ai", MODE_PRIVATE); }
 
     @Override protected void onCreate(Bundle b) {
         super.onCreate(b);
-        getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE | (getIntent().getBooleanExtra("voice", false) ? WindowManager.LayoutParams.SOFT_INPUT_STATE_HIDDEN : WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE));
+        getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE | (wantVoice() ? WindowManager.LayoutParams.SOFT_INPUT_STATE_HIDDEN : WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE));
         dp = getResources().getDisplayMetrics().density;
         FrameLayout root = new FrameLayout(this);
         root.setOnClickListener(v -> finish());
@@ -106,7 +108,7 @@ public class AskActivity extends Activity {
         root.addView(card, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM));
         setContentView(root);
         paintEngine();
-        if (getIntent().getBooleanExtra("voice", false)) h.postDelayed(this::vStart, 250); else ed.requestFocus();
+        if (wantVoice()) h.postDelayed(this::vStart, 250); else ed.requestFocus();
     }
 
     @Override protected void onDestroy() { vOn = false; try { if (vSr != null) vSr.destroy(); } catch (Exception e) { } try { if (rcv != null) unregisterReceiver(rcv); } catch (Exception e) { } super.onDestroy(); }

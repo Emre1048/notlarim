@@ -150,10 +150,14 @@ jobs:
               <uses-native-library android:name="libOpenCL.so" android:required="false" />
               <uses-native-library android:name="libvndksupport.so" android:required="false" />
               <activity android:name=".VoiceNoteActivity" android:exported="true" android:theme="@style/Alt" android:excludeFromRecents="true" android:taskAffinity=".sesli"
-                  android:launchMode="singleTop" android:showWhenLocked="true" android:turnScreenOn="true" />
+                  android:launchMode="singleTop" android:showWhenLocked="true" android:turnScreenOn="true" android:label="Sesli not">
+                <intent-filter><action android:name="android.intent.action.VIEW" /><category android:name="android.intent.category.DEFAULT" /><category android:name="android.intent.category.BROWSABLE" /><data android:scheme="notlarim" android:host="sesli" /></intent-filter>
+              </activity>
               <service android:name=".WatchService" android:exported="false" android:foregroundServiceType="mediaPlayback|microphone" />
               <activity android:name=".AskActivity" android:exported="true" android:theme="@style/Alt" android:excludeFromRecents="true" android:taskAffinity=".sor"
-                  android:windowSoftInputMode="adjustResize" />
+                  android:windowSoftInputMode="adjustResize" android:label="Asistana sor">
+                <intent-filter><action android:name="android.intent.action.VIEW" /><category android:name="android.intent.category.DEFAULT" /><category android:name="android.intent.category.BROWSABLE" /><data android:scheme="notlarim" android:host="sor" /></intent-filter>
+              </activity>
               <receiver android:name=".AskWidget" android:exported="false" android:label="Notlarım: Hızlı asistan">
                 <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
                 <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_ask_info" />
