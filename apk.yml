@@ -430,7 +430,7 @@ jobs:
 
           /** Ana ekranda kart çalışma: ön yüz → cevabı göster → Tekrar/Zor/İyi/Kolay. */
           public class CardWidget extends AppWidgetProvider {
-              static final String SHOW = "com.emre.notlarim.KART_GOSTER", GRADE = "com.emre.notlarim.KART_PUAN", SKIP = "com.emre.notlarim.KART_ATLA", REF = "com.emre.notlarim.KART_YENILE";
+              static final String SHOW = "com.emre.notlarim.KART_GOSTER", GRADE = "com.emre.notlarim.KART_PUAN", SKIP = "com.emre.notlarim.KART_ATLA", REF = "com.emre.notlarim.KART_YENILE", DEL = "com.emre.notlarim.KART_SIL";
               static final int[] GB = {R.id.k_g0, R.id.k_g1, R.id.k_g2, R.id.k_g3};
               static final String[] GL = {"Tekrar", "Zor", "İyi", "Kolay"};
 
@@ -449,6 +449,7 @@ jobs:
                   List<Cards.Card> due = Cards.queue(c);
                   Cards.Card k = pick(c, due);
                   boolean show = c.getSharedPreferences("n", Context.MODE_PRIVATE).getBoolean("card_show", false);
+                  boolean armed = System.currentTimeMillis() - c.getSharedPreferences("n", Context.MODE_PRIVATE).getLong("card_del_arm", 0) < 3500;
                   float sc = Store.scale(c);
                   RemoteViews v = new RemoteViews(c.getPackageName(), R.layout.widget_cards);
                   String dk = Cards.deck(c);
@@ -457,25 +458,33 @@ jobs:
                   v.setOnClickPendingIntent(R.id.k_head, W.act(c, DeckActivity.class, 67, 0));
                   v.setOnClickPendingIntent(R.id.k_open, W.app(c, "defter", 61));
                   v.setOnClickPendingIntent(R.id.k_ref, W.bc(c, CardWidget.class, REF, 66, null));
-                  v.setTextViewTextSize(R.id.k_front, TypedValue.COMPLEX_UNIT_SP, 17 * sc);
-                  v.setTextViewTextSize(R.id.k_back, TypedValue.COMPLEX_UNIT_SP, 15 * sc);
+                  v.setOnClickPendingIntent(R.id.k_del, W.bc(c, CardWidget.class, DEL, 68, null));
+                  v.setTextViewTextSize(R.id.k_front, TypedValue.COMPLEX_UNIT_SP, 18 * sc);
+                  v.setTextViewTextSize(R.id.k_back, TypedValue.COMPLEX_UNIT_SP, 18 * sc);
+                  v.setTextColor(R.id.k_head, armed ? 0xFFF28B82 : 0xFF9A9BA3);
                   if (k == null) {
                       v.setTextViewText(R.id.k_front, dk.isEmpty() ? "Bugün bekleyen kart yok 🎉" : "Bu destede kart yok");
                       v.setTextViewText(R.id.k_page, "Başlığa dokun, başka bir deste seç");
                       v.setViewVisibility(R.id.k_back, View.GONE);
-                      v.setViewVisibility(R.id.k_show, View.GONE);
+                      v.setViewVisibility(R.id.k_div, View.GONE);
+                      v.setViewVisibility(R.id.k_showrow, View.GONE);
                       v.setViewVisibility(R.id.k_grades, View.GONE);
+                      v.setViewVisibility(R.id.k_del, View.GONE);
                       v.setOnClickPendingIntent(R.id.k_front, W.act(c, DeckActivity.class, 62, 0));
                   } else {
                       v.setTextViewText(R.id.k_front, k.front.isEmpty() ? "(boş kart)" : k.front);
                       v.setTextViewText(R.id.k_page, (k.fresh ? "yeni · " : k.due > System.currentTimeMillis() ? "serbest tekrar · " : "") + k.page);
+                      v.setViewVisibility(R.id.k_del, View.VISIBLE);
+                      if (armed) v.setTextViewText(R.id.k_head, "Silmek için çöp kutusuna tekrar bas");
                       v.setOnClickPendingIntent(R.id.k_front, W.bc(c, CardWidget.class, SHOW, 63, null));
+                      v.setOnClickPendingIntent(R.id.k_card, W.bc(c, CardWidget.class, SHOW, 69, null));
                       v.setOnClickPendingIntent(R.id.k_show, W.bc(c, CardWidget.class, SHOW, 64, null));
                       v.setOnClickPendingIntent(R.id.k_skip, W.bc(c, CardWidget.class, SKIP, 65, null));
                       if (show) {
                           v.setViewVisibility(R.id.k_back, View.VISIBLE);
                           v.setTextViewText(R.id.k_back, k.back.isEmpty() ? "(cevap yok — karta alt blok ekle)" : k.back);
-                          v.setViewVisibility(R.id.k_show, View.GONE);
+                          v.setViewVisibility(R.id.k_div, View.VISIBLE);
+                          v.setViewVisibility(R.id.k_showrow, View.GONE);
                           v.setViewVisibility(R.id.k_grades, View.VISIBLE);
                           org.json.JSONObject sr = Cards.srOf(k);
                           for (int g = 0; g < 4; g++) {
@@ -484,7 +493,8 @@ jobs:
                           }
                       } else {
                           v.setViewVisibility(R.id.k_back, View.GONE);
-                          v.setViewVisibility(R.id.k_show, View.VISIBLE);
+                          v.setViewVisibility(R.id.k_div, View.GONE);
+                          v.setViewVisibility(R.id.k_showrow, View.VISIBLE);
                           v.setViewVisibility(R.id.k_grades, View.GONE);
                       }
                   }
@@ -494,7 +504,7 @@ jobs:
               @Override
               public void onReceive(Context c, Intent in) {
                   String a = in.getAction();
-                  if (SHOW.equals(a) || GRADE.equals(a) || SKIP.equals(a) || REF.equals(a)) {
+                  if (SHOW.equals(a) || GRADE.equals(a) || SKIP.equals(a) || REF.equals(a) || DEL.equals(a)) {
                       final PendingResult pr = goAsync();
                       final Context ac = c.getApplicationContext();
                       final String x = in.getStringExtra("x");
@@ -502,6 +512,19 @@ jobs:
                           try {
                               SharedPreferences sp = ac.getSharedPreferences("n", Context.MODE_PRIVATE);
                               if (REF.equals(a)) { /* sadece yeniden oku */ }
+                              else if (DEL.equals(a)) {
+                                  long now = System.currentTimeMillis();
+                                  if (now - sp.getLong("card_del_arm", 0) < 3500) {
+                                      Cards.Card k = pick(ac, Cards.queue(ac));
+                                      if (k != null) Cards.delete(ac, k);
+                                      sp.edit().putLong("card_del_arm", 0).putString("card_key", "").putBoolean("card_show", false).apply();
+                                  } else {
+                                      sp.edit().putLong("card_del_arm", now).apply();
+                                      AppWidgetManager m0 = AppWidgetManager.getInstance(ac);
+                                      onUpdate(ac, m0, m0.getAppWidgetIds(new ComponentName(ac, CardWidget.class)));
+                                      try { Thread.sleep(3600); } catch (InterruptedException ie) { }
+                                  }
+                              }
                               else if (SHOW.equals(a)) sp.edit().putBoolean("card_show", !sp.getBoolean("card_show", false)).apply();
                               else {
                                   List<Cards.Card> due = Cards.queue(ac);
@@ -536,7 +559,7 @@ jobs:
 
           /** Defter kartları (#card): bekleyenleri bulur, widget'tan değerlendirir (aralıklı tekrar). */
           class Cards {
-              static class Card { File file; String id, front, back, page; long due; boolean fresh; List<String> tags = new ArrayList<>(); }
+              static class Card { File file; String id, front, back, page; long due; boolean fresh; List<String> tags = new ArrayList<>(); int kind, line; JSONObject sr; }
 
               static String clean(String t) {
                   return t.replaceAll("(?i)(^|\\s)#card(?=\\s|$)", " ").replaceAll("(^|\\s)#\\[\\[[^\\]]*\\]\\]", " ").replaceAll("(^|\\s)#[\\p{L}\\p{N}_\\-/]+", " ")
@@ -591,7 +614,80 @@ jobs:
                           }
                       }
                   }
+                  out.addAll(pano(c));
                   return out;
+              }
+
+              /* ---- Pano #kart notları: "soru :: cevap" satırları, tekrar bilgisi satır sonunda <!--k:i,e,r,d--> ---- */
+              static final Pattern KM = Pattern.compile("\\s*<!--k:([^>]*?)-->");
+              static int bodyStart(String[] L) { if (L.length > 0 && L[0].trim().equals("---")) for (int j = 1; j < L.length; j++) if (L[j].trim().equals("---")) return j + 1; return 0; }
+              static int ind(String l) { int n = 0; for (int i = 0; i < l.length(); i++) { char ch = l.charAt(i); if (ch == ' ') n++; else if (ch == '\t') n += 2; else break; } return n; }
+              static boolean isKart(String raw, String[] L, int bs) {
+                  for (int i = 0; i < bs; i++) { String x = L[i]; if (x.startsWith("tags:") && x.contains("\"kart\"")) return true; if (x.matches("^\\s+-\\s*\"?kart\"?\\s*$")) return true; }
+                  for (int i = bs; i < L.length; i++) if (Pattern.compile("(?i)(^|\\s)#kart(?=\\s|$)").matcher(L[i]).find()) return true;
+                  return false;
+              }
+              /** Satırdan soru/cevap: null = kart değil (boş, başlık). */
+              static String[] qa(String raw) {
+                  String l = raw.replaceAll("\\s*<!--[ok]:[^>]*?-->", "");
+                  if (l.trim().matches("^#{1,6}\\s.*")) return null;
+                  String t = l.replaceFirst("^\\s*(?:[-*+]|\\d+[.)])\\s+(?:\\[[ xX]\\]\\s*)?", "").replaceAll("(?i)(^|\\s)#kart(?=\\s|$)", " ").replaceAll("!\\[\\[[^\\]]*\\]\\](?:[ \\t]*%%ocr:.*?%%)?", "").trim();
+                  if (t.isEmpty()) return null;
+                  int p = t.indexOf("::");
+                  return p > 0 ? new String[]{clean(t.substring(0, p)), clean(t.substring(p + 2))} : new String[]{clean(t), ""};
+              }
+              static List<Card> pano(Context c) {
+                  List<Card> out = new ArrayList<>();
+                  File[] fs = new File(Store.root(c), "Pano").listFiles();
+                  if (fs == null) return out;
+                  for (File f : fs) {
+                      if (!f.isFile() || !f.getName().endsWith(".md")) continue;
+                      String raw = Store.read(f);
+                      if (!raw.toLowerCase(Store.TR).contains("kart")) continue;
+                      String[] L = raw.replace("\r", "").split("\n", -1);
+                      int bs = bodyStart(L);
+                      if (!isKart(raw, L, bs)) continue;
+                      String ft = Store.fmTitle(raw), page = ft != null && !ft.isEmpty() ? ft : f.getName().replaceAll("\\.md$", "");
+                      Card cur = null;
+                      for (int i = bs; i < L.length; i++) {
+                          String l = L[i];
+                          if (l.trim().matches("^#{1,6}\\s.*")) { cur = null; continue; }
+                          String[] x = qa(l);
+                          if (x == null || x[0].isEmpty()) continue;
+                          if (ind(l) > 0 && cur != null) { String t = x[1].isEmpty() ? x[0] : x[0] + " :: " + x[1]; cur.back = cur.back.isEmpty() ? t : cur.back + "\n• " + t; continue; }
+                          Card k = new Card(); k.kind = 1; k.file = f; k.line = i; k.page = page; k.front = x[0]; k.back = x[1];
+                          k.id = "L" + Integer.toHexString(x[0].hashCode());
+                          Matcher m = KM.matcher(l);
+                          if (m.find()) { String[] v = m.group(1).split(","); if (v.length == 4) try { double d = Double.parseDouble(v[3].trim()); if (d > 0) { k.sr = new JSONObject(); k.sr.put("i", Double.parseDouble(v[0].trim())); k.sr.put("e", Double.parseDouble(v[1].trim())); k.sr.put("r", Double.parseDouble(v[2].trim())); k.sr.put("d", (long) d); } } catch (Exception e) { k.sr = null; } }
+                          k.fresh = k.sr == null; k.due = k.sr == null ? 0 : k.sr.optLong("d", 0);
+                          out.add(k); cur = k;
+                      }
+                  }
+                  return out;
+              }
+              static int findLine(String[] L, Card k) {
+                  if (k.line < L.length) { String[] x = qa(L[k.line]); if (x != null && x[0].equals(k.front)) return k.line; }
+                  for (int i = bodyStart(L); i < L.length; i++) { if (ind(L[i]) > 0) continue; String[] x = qa(L[i]); if (x != null && x[0].equals(k.front)) return i; }
+                  return -1;
+              }
+              static String join(String[] L, int from, int to) { List<String> o = new ArrayList<>(); for (int i = 0; i < L.length; i++) if (i < from || i > to) o.add(L[i]); return String.join("\n", o); }
+
+              /** Kartı dosyadan siler (Pano satırı + alt satırları, ya da Defter bloğu). */
+              static boolean delete(Context c, Card k) {
+                  try {
+                      String raw = Store.read(k.file).replace("\r", "");
+                      String[] L = raw.split("\n", -1);
+                      int i, e;
+                      if (k.kind == 1) {
+                          i = findLine(L, k); if (i < 0) return false;
+                          e = i; while (e + 1 < L.length && !L[e + 1].trim().isEmpty() && ind(L[e + 1]) > ind(L[i])) e++;
+                      } else {
+                          i = -1; for (int j = 0; j < L.length; j++) if (L[j].matches(".*\\^" + k.id + "\\s*$")) { i = j; break; }
+                          if (i < 0) return false;
+                          int d = depth(L[i]); e = i; while (e + 1 < L.length && (L[e + 1].trim().isEmpty() ? false : depth(L[e + 1]) > d)) e++;
+                      }
+                      return Store.write(k.file, join(L, i, e));
+                  } catch (Exception x) { return false; }
               }
 
               static List<Card> due(Context c) {
@@ -639,11 +735,20 @@ jobs:
               }
 
               static JSONObject srOf(Card k) {
+                  if (k.kind == 1) return k.sr;
                   JSONObject mm = meta(Store.read(k.file)).optJSONObject(k.id);
                   return mm == null ? null : mm.optJSONObject("sr");
               }
 
               static boolean grade(Context c, Card k, int g) {
+                  if (k.kind == 1) try {
+                      String[] L = Store.read(k.file).replace("\r", "").split("\n", -1);
+                      int i = findLine(L, k); if (i < 0) return false;
+                      double[] s = sched(k.sr, g);
+                      String e = String.valueOf(Math.round(s[1] * 100) / 100.0).replaceAll("\\.0$", "");
+                      L[i] = KM.matcher(L[i]).replaceAll("") + " <!--k:" + (long) s[0] + "," + e + "," + (long) s[2] + "," + (long) s[3] + "-->";
+                      return Store.write(k.file, String.join("\n", L));
+                  } catch (Exception x) { return false; }
                   try {
                       String raw = Store.read(k.file);
                       JSONObject meta = meta(raw), mm = meta.optJSONObject(k.id);
@@ -3285,34 +3390,83 @@ jobs:
           cat > "app/src/main/res/layout/widget_cards.xml" <<'EOF_NOTLARIM'
           <?xml version="1.0" encoding="utf-8"?>
           <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android" android:layout_width="match_parent" android:layout_height="match_parent"
-              android:orientation="vertical" android:padding="12dp" android:background="@drawable/w_bg">
+              android:orientation="vertical" android:padding="14dp" android:background="@drawable/wk_bg">
             <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal" android:gravity="center_vertical">
               <TextView android:id="@+id/k_head" android:layout_width="0dp" android:layout_weight="1" android:layout_height="wrap_content" android:text="Kartlar"
-                  android:textColor="#FFFFFF" android:textSize="16sp" android:textStyle="bold"/>
-              <TextView android:id="@+id/k_ref" android:layout_width="wrap_content" android:layout_height="wrap_content" android:paddingStart="10dp" android:paddingEnd="10dp"
-                  android:paddingTop="4dp" android:paddingBottom="4dp" android:text="⟳" android:textColor="#BDB5D6" android:textSize="18sp" android:contentDescription="Yenile"/>
-              <TextView android:id="@+id/k_skip" android:layout_width="wrap_content" android:layout_height="wrap_content" android:paddingStart="10dp" android:paddingEnd="10dp"
-                  android:paddingTop="4dp" android:paddingBottom="4dp" android:text="Atla ⏭" android:textColor="#BDB5D6" android:textSize="13sp"/>
-              <TextView android:id="@+id/k_open" android:layout_width="wrap_content" android:layout_height="wrap_content" android:paddingStart="10dp" android:paddingEnd="6dp"
-                  android:paddingTop="4dp" android:paddingBottom="4dp" android:text="↗" android:textColor="#BDB5D6" android:textSize="17sp"/>
+                  android:textColor="#9A9BA3" android:textSize="13sp" android:maxLines="1" android:ellipsize="end" android:paddingTop="4dp" android:paddingBottom="4dp"/>
+              <ImageView android:id="@+id/k_del" android:layout_width="34dp" android:layout_height="34dp" android:padding="7dp" android:src="@drawable/wk_trash" android:contentDescription="Kartı sil"/>
+              <TextView android:id="@+id/k_ref" android:layout_width="34dp" android:layout_height="34dp" android:gravity="center" android:text="⟳" android:textColor="#C6C6D0" android:textSize="18sp" android:contentDescription="Yenile"/>
+              <TextView android:id="@+id/k_open" android:layout_width="30dp" android:layout_height="34dp" android:gravity="center" android:text="↗" android:textColor="#C6C6D0" android:textSize="16sp" android:contentDescription="Uygulamayı aç"/>
             </LinearLayout>
-            <TextView android:id="@+id/k_page" android:layout_width="match_parent" android:layout_height="wrap_content" android:textColor="#9A93B0" android:textSize="12sp"
-                android:maxLines="1" android:ellipsize="end"/>
-            <LinearLayout android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1" android:orientation="vertical" android:gravity="center">
-              <TextView android:id="@+id/k_front" android:layout_width="match_parent" android:layout_height="wrap_content" android:gravity="center" android:textColor="#FFFFFF"
-                  android:textSize="17sp" android:textStyle="bold" android:maxLines="4" android:ellipsize="end" android:padding="6dp"/>
-              <TextView android:id="@+id/k_back" android:layout_width="match_parent" android:layout_height="wrap_content" android:gravity="center" android:textColor="#E9E4F5"
-                  android:textSize="15sp" android:maxLines="6" android:ellipsize="end" android:padding="6dp" android:background="@drawable/w_row" android:visibility="gone"/>
+            <LinearLayout android:id="@+id/k_card" android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1" android:layout_marginTop="8dp"
+                android:orientation="vertical" android:gravity="center" android:padding="12dp" android:background="@drawable/wk_card">
+              <TextView android:id="@+id/k_page" android:layout_width="match_parent" android:layout_height="wrap_content" android:gravity="center" android:textColor="#9A9BA3" android:textSize="12sp"
+                  android:maxLines="1" android:ellipsize="end" android:paddingBottom="4dp"/>
+              <TextView android:id="@+id/k_front" android:layout_width="match_parent" android:layout_height="wrap_content" android:gravity="center" android:textColor="#E3E3E8"
+                  android:textSize="18sp" android:textStyle="bold" android:maxLines="4" android:ellipsize="end"/>
+              <TextView android:id="@+id/k_div" android:layout_width="match_parent" android:layout_height="1dp" android:layout_marginTop="10dp" android:layout_marginBottom="10dp"
+                  android:layout_marginStart="24dp" android:layout_marginEnd="24dp" android:background="#3C3D42" android:visibility="gone"/>
+              <TextView android:id="@+id/k_back" android:layout_width="match_parent" android:layout_height="wrap_content" android:gravity="center" android:textColor="#FFFFFF"
+                  android:textSize="18sp" android:textStyle="bold" android:maxLines="6" android:ellipsize="end" android:visibility="gone"/>
             </LinearLayout>
-            <TextView android:id="@+id/k_show" android:layout_width="match_parent" android:layout_height="42dp" android:background="@drawable/w_btn" android:gravity="center"
-                android:text="Cevabı göster" android:textColor="#FFFFFF" android:textSize="15sp" android:textStyle="bold"/>
-            <LinearLayout android:id="@+id/k_grades" android:layout_width="match_parent" android:layout_height="50dp" android:orientation="horizontal" android:visibility="gone">
-              <TextView android:id="@+id/k_g0" style="@style/QBtn" android:background="@drawable/w_row" android:textSize="12sp"/>
-              <TextView android:id="@+id/k_g1" style="@style/QBtn" android:background="@drawable/w_row" android:textSize="12sp"/>
-              <TextView android:id="@+id/k_g2" style="@style/QBtn" android:textSize="12sp"/>
-              <TextView android:id="@+id/k_g3" style="@style/QBtn" android:background="@drawable/w_row" android:textSize="12sp"/>
+            <LinearLayout android:id="@+id/k_showrow" android:layout_width="match_parent" android:layout_height="44dp" android:layout_marginTop="10dp" android:orientation="horizontal">
+              <TextView android:id="@+id/k_show" android:layout_width="0dp" android:layout_weight="1" android:layout_height="match_parent" android:background="@drawable/wk_btn" android:gravity="center"
+                  android:text="Cevabı göster" android:textColor="#DAE3FF" android:textSize="15sp"/>
+              <TextView android:id="@+id/k_skip" android:layout_width="72dp" android:layout_height="match_parent" android:layout_marginStart="6dp" android:background="@drawable/wk_chip" android:gravity="center"
+                  android:text="Atla" android:textColor="#E3E3E8" android:textSize="14sp"/>
+            </LinearLayout>
+            <LinearLayout android:id="@+id/k_grades" android:layout_width="match_parent" android:layout_height="54dp" android:layout_marginTop="10dp" android:orientation="horizontal" android:visibility="gone">
+              <TextView android:id="@+id/k_g0" android:layout_width="0dp" android:layout_weight="1" android:layout_height="match_parent" android:layout_marginEnd="4dp" android:gravity="center" android:background="@drawable/wk_g0" android:textColor="#F28B82" android:textSize="12sp"/>
+              <TextView android:id="@+id/k_g1" android:layout_width="0dp" android:layout_weight="1" android:layout_height="match_parent" android:layout_marginEnd="4dp" android:gravity="center" android:background="@drawable/wk_g1" android:textColor="#FDD663" android:textSize="12sp"/>
+              <TextView android:id="@+id/k_g2" android:layout_width="0dp" android:layout_weight="1" android:layout_height="match_parent" android:layout_marginEnd="4dp" android:gravity="center" android:background="@drawable/wk_g2" android:textColor="#8AB4F8" android:textSize="12sp"/>
+              <TextView android:id="@+id/k_g3" android:layout_width="0dp" android:layout_weight="1" android:layout_height="match_parent" android:gravity="center" android:background="@drawable/wk_g3" android:textColor="#81C995" android:textSize="12sp"/>
             </LinearLayout>
           </LinearLayout>
+          EOF_NOTLARIM
+          cat > "app/src/main/res/drawable/wk_bg.xml" <<'EOF_NOTLARIM'
+          <shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">
+            <solid android:color="#1E1F24"/><corners android:radius="24dp"/>
+          </shape>
+          EOF_NOTLARIM
+          cat > "app/src/main/res/drawable/wk_card.xml" <<'EOF_NOTLARIM'
+          <shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">
+            <solid android:color="#2A2B30"/><corners android:radius="18dp"/>
+          </shape>
+          EOF_NOTLARIM
+          cat > "app/src/main/res/drawable/wk_btn.xml" <<'EOF_NOTLARIM'
+          <shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">
+            <solid android:color="#2F4577"/><corners android:radius="14dp"/>
+          </shape>
+          EOF_NOTLARIM
+          cat > "app/src/main/res/drawable/wk_chip.xml" <<'EOF_NOTLARIM'
+          <shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">
+            <solid android:color="#33343A"/><corners android:radius="14dp"/>
+          </shape>
+          EOF_NOTLARIM
+          cat > "app/src/main/res/drawable/wk_g0.xml" <<'EOF_NOTLARIM'
+          <shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">
+            <solid android:color="#3C1F1F"/><corners android:radius="12dp"/>
+          </shape>
+          EOF_NOTLARIM
+          cat > "app/src/main/res/drawable/wk_g1.xml" <<'EOF_NOTLARIM'
+          <shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">
+            <solid android:color="#3A2E14"/><corners android:radius="12dp"/>
+          </shape>
+          EOF_NOTLARIM
+          cat > "app/src/main/res/drawable/wk_g2.xml" <<'EOF_NOTLARIM'
+          <shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">
+            <solid android:color="#1D2B3F"/><corners android:radius="12dp"/>
+          </shape>
+          EOF_NOTLARIM
+          cat > "app/src/main/res/drawable/wk_g3.xml" <<'EOF_NOTLARIM'
+          <shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">
+            <solid android:color="#1C3324"/><corners android:radius="12dp"/>
+          </shape>
+          EOF_NOTLARIM
+          cat > "app/src/main/res/drawable/wk_trash.xml" <<'EOF_NOTLARIM'
+          <vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="20dp" android:height="20dp" android:viewportWidth="24" android:viewportHeight="24">
+            <path android:strokeColor="#F28B82" android:strokeWidth="2" android:strokeLineCap="round" android:strokeLineJoin="round" android:fillColor="#00000000" android:pathData="M4,7h16M10,11v6M14,11v6M6,7l1,13h10l1,-13M9,7V4h6v3"/>
+          </vector>
           EOF_NOTLARIM
           cat > "app/src/main/res/layout/widget_counters.xml" <<'EOF_NOTLARIM'
           <?xml version="1.0" encoding="utf-8"?>
