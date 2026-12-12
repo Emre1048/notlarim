@@ -4481,6 +4481,15 @@ jobs:
               }
               static Calendar ymd(int y, int mo, int d) { Calendar c = Calendar.getInstance(); c.clear(); c.set(y, mo - 1, 1); c.set(Calendar.DATE, Math.min(d, c.getActualMaximum(Calendar.DATE))); return c; }
               static long days(Calendar a, Calendar b) { return Math.round((a.getTimeInMillis() - b.getTimeInMillis()) / 864e5); }
+              /** İki tarih arası "1 yıl 2 ay 5 gün" */
+              static String ymdTxt(Calendar a0, Calendar b0) {
+                  Calendar a = a0, b = b0; if (b.before(a)) { a = b0; b = a0; }
+                  int y = b.get(Calendar.YEAR) - a.get(Calendar.YEAR), m = b.get(Calendar.MONTH) - a.get(Calendar.MONTH), d = b.get(Calendar.DATE) - a.get(Calendar.DATE);
+                  if (d < 0) { m--; Calendar pm = (Calendar) b.clone(); pm.add(Calendar.MONTH, -1); d += pm.getActualMaximum(Calendar.DATE); }
+                  if (m < 0) { y--; m += 12; }
+                  StringBuilder s = new StringBuilder(); if (y > 0) s.append(y).append(" yıl "); if (m > 0) s.append(m).append(" ay "); if (d > 0) s.append(d).append(" gün");
+                  return s.toString().trim().isEmpty() ? "0 gün" : s.toString().trim();
+              }
               static String trDate(Calendar c, boolean year) { return new SimpleDateFormat(year ? "d MMMM yyyy" : "d MMMM", TR).format(c.getTime()); }
               static Counter cntItem(String line, String kind, String path) {
                   int[] d = tDate(line); if (d == null || d[1] < 1 || d[1] > 12 || d[2] < 1 || d[2] > 31) return null;
@@ -4495,19 +4504,19 @@ jobs:
                   if (kind.equals("since")) {
                       Calendar d0 = ymd(d[0] > 0 ? d[0] : ty, d[1], d[2]); if (d[0] == 0 && d0.after(t)) d0 = ymd(ty - 1, d[1], d[2]);
                       long n = Math.max(0, days(t, d0));
-                      x.date = fm.format(d0.getTime()); x.big = n + " gün"; x.ord = 10000000; x.next = null; x.sub = "⌛ " + trDate(d0, true) + " tarihinden beri";
+                      x.date = fm.format(d0.getTime()); x.big = n + " gün"; x.ord = 10000000; x.next = null; x.sub = (n >= 30 ? ymdTxt(d0, t) + " · " : "") + "⌛ " + trDate(d0, true) + " tarihinden beri";
                   } else if (kind.equals("countdown")) {
                       Calendar d0 = ymd(d[0] > 0 ? d[0] : ty, d[1], d[2]); if (d[0] == 0 && d0.before(t)) d0 = ymd(ty + 1, d[1], d[2]);
                       long n = days(d0, t);
                       x.date = fm.format(d0.getTime()); x.big = n == 0 ? "Bugün" : Math.abs(n) + " gün " + (n > 0 ? "kaldı" : "geçti");
-                      x.ord = n < 0 ? 100000000 : (int) n; x.next = n >= 0 ? x.date : null; x.sub = "⏳ " + trDate(d0, true);
+                      x.ord = n < 0 ? 100000000 : (int) n; x.next = n >= 0 ? x.date : null; x.sub = (Math.abs(n) >= 30 ? ymdTxt(d0, t) + " · " : "") + "⏳ " + trDate(d0, true);
                   } else {
                       Calendar nx = ymd(ty, d[1], d[2]); if (nx.before(t)) nx = ymd(ty + 1, d[1], d[2]);
                       long n = days(nx, t); int age = d[0] > 0 ? nx.get(Calendar.YEAR) - d[0] : 0;
                       x.date = d[0] > 0 ? fm.format(ymd(d[0], d[1], d[2]).getTime()) : fm.format(nx.getTime());
                       x.what = age <= 0 ? "" : kind.equals("birthday") ? (n == 0 ? age + " yaşına girdi" : age + " yaşına giriyor") : age + ". yıl dönümü";
                       x.big = n == 0 ? "Bugün" : n + " gün kaldı"; x.ord = (int) n; x.next = fm.format(nx.getTime());
-                      x.sub = (kind.equals("birthday") ? "🎂 " : "💍 ") + (x.what.isEmpty() ? "" : x.what + " · ") + trDate(nx, false);
+                      x.sub = (n >= 30 ? ymdTxt(nx, t) + " · " : "") + (kind.equals("birthday") ? "🎂 " : "💍 ") + (x.what.isEmpty() ? "" : x.what + " · ") + trDate(nx, false);
                   }
                   return x;
               }
