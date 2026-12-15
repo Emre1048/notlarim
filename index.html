@@ -782,16 +782,19 @@ async function initLoad(){try{manifest=JSON.parse(await readText('.notlarim/dizi
  var files=await scanFiles(),seen={};
  for(var i=0;i<files.length;i++){var f=files[i],file=await f.h.getFile(),r=await readOne(f,file);if(r){store.set(r.id,r.data);seen[r.id]=1}}
  for(var id in manifest){if(!seen[id]&&!store.has(id)){if(id.indexOf('e-')===0)store.set(id,{u:Date.now(),gone:true});delete manifest[id]}}
- saveManifest();setInterval(function(){if(document.hidden)return;poll()},5000);addEventListener('androidresume',function(){setTimeout(poll,300)});document.addEventListener('visibilitychange',function(){if(!document.hidden)setTimeout(poll,300)})}
+ saveManifest();setInterval(function(){if(document.hidden)return;requestPoll(0)},AFS?15000:5000);addEventListener('androidresume',function(){requestPoll(500)});document.addEventListener('visibilitychange',function(){if(!document.hidden)requestPoll(500)})}
+/* Coalesce resume/visibility events; preserve periodic external-file discovery. */
+var pollTimer=null;
+function requestPoll(delay){clearTimeout(pollTimer);pollTimer=setTimeout(function(){pollTimer=null;if(!document.hidden)poll()},delay)}
 var polling=false;
-async function poll(){if(polling||wq.size)return;polling=true;var changes=[];
+async function poll(){if(polling||wq.size||document.hidden)return;polling=true;var changes=[];
  try{var files=await scanFiles(),present={};
   for(var i=0;i<files.length;i++){var f=files[i];present[f.path]=1;var file=await f.h.getFile();if(mt.get(f.path)===file.lastModified)continue;
    var r=await readOne(f,file);if(!r)continue;var had=store.has(r.id)&&!(store.get(r.id)||{}).__gone;store.set(r.id,r.data);changes.push({t:had?'modified':'added',id:r.id})}
   idOf.forEach(function(id,path){if(present[path])return;if(pathOf.get(id)!==path)return;idOf.delete(path);mt.delete(path);lastTxt.delete(path);pathOf.delete(id);delete manifest[id];
    if(id.indexOf('e-')===0){store.set(id,{u:Date.now(),gone:true});changes.push({t:'modified',id:id})}else if(store.has(id)){store.delete(id);changes.push({t:'removed',id:id})}});
   if(changes.length){saveManifest();emit(changes)}
- }catch(e){console.error(e)}polling=false}
+ }catch(e){console.error(e)}finally{polling=false}}
 var DB={collection:function(path){return col(path)},doc:function(full){var i=full.lastIndexOf('/');return col(full.slice(0,i)).doc(full.slice(i+1))}};
 function col(path){var mine=path===UCOL||/^data\/users\//.test(path);
  var q={doc:function(id){var key=mine?id:path.replace(/\//g,'_')+'__'+id;return{id:id,
