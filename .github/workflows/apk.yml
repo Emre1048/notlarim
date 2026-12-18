@@ -3208,8 +3208,8 @@ jobs:
                   List<String[]> src = new ArrayList<>();
                   src.add(new String[]{"", "Bugün (gecikenler dahil)"});
                   src.add(new String[]{"*", "Tüm açık görevler"});
-                  for (String p : Store.projects(this)) src.add(new String[]{p, p.equals("Gelen Kutusu") ? "Gelen Kutusu" : "# " + p});
-                  choice("Görünüm seç", "tsrc", "", src.toArray(new String[0][]));
+                  // Görevler artık Pano üzerinden gelir. Eski proje filtreleri geçersiz.
+                  choice("Görünüm seç", "tsrc", "*", src.toArray(new String[0][]));
                   choice("Gruplama", "tgrp", "date", new String[][]{{"date", "Tarihe göre"}, {"pri", "Önceliğe göre"}, {"proj", "Projeye göre"}, {"none", "Gruplama yok"}});
                   choice("Sıralama", "tsort", "date", new String[][]{{"date", "Tarih"}, {"pri", "Öncelik"}, {"name", "Ad (A-Z)"}});
                   choice("Görünüm", "ttheme", "light", new String[][]{{"light", "Açık"}, {"dark", "Koyu"}});
@@ -4181,7 +4181,7 @@ jobs:
                   if (file.startsWith("gv:")) return gvTick(c, file.substring(3), line);
                   if (file.startsWith("Pano/")) {
                       File pf = new File(root(c), file); String[] PL = read(pf).split("\n", -1);
-                      for (int i = 0; i < PL.length; i++) if (line != null && PL[i].equals(line) && PL[i].matches("^\\s*[-*+] \\[ \\] .*")) { PL[i] = PL[i].replaceFirst("\\[ \\]", "[x]"); return write(pf, String.join("\n", PL)) ? "Tamamlandı ✓" : "Kaydedilemedi"; }
+                      for (int i = 0; i < PL.length; i++) if (line != null && PL[i].equals(line) && PL[i].matches("^\\s*[-*+] \\[ \\] .*")) { String next = recurringLine(PL[i]); PL[i] = next != null ? next : PL[i].replaceFirst("\\[ \\]", "[x]"); return write(pf, String.join("\n", PL)) ? "Tamamlandı ✓" : "Kaydedilemedi"; }
                       return "Görev bulunamadı (değişmiş olabilir)";
                   }
                   File f = new File(new File(root(c), "Görevler"), file);
@@ -5018,7 +5018,7 @@ jobs:
                       List<Task> pft = new ArrayList<>(); Task[] stk = new Task[32];
                       for (int li = 0; li < LL.length; li++) {
                           String l = LL[li];
-                          if (!l.matches("^\\s*[-*+] \\[ \\] .*")) {
+                          if (!l.matches("^\\s*(?:[-*+]|\\d+\\.)\\s+\\[ \\]\\s*.*")) {
                               if (l.matches("^\\s*[-*+] .*")) { int qi = Math.min(indent(l), 30); for (int z = qi; z < stk.length; z++) stk[z] = null; }
                               continue;
                           }
@@ -5026,7 +5026,7 @@ jobs:
                           Task k = new Task(); k.pass = !(src.isEmpty() && (d == null || d.compareTo(td) > 0)); k.date = d == null ? "9999" : d; k.over = d != null && d.compareTo(td) < 0; k.file = sx[0]; k.proj = nt.isEmpty() ? "Pano" : nt;
                           Matcher tm = tp.matcher(l); k.time = tm.find() ? tm.group(1) : null;
                           Matcher pm = Pattern.compile("(?i)(^|\\s)p([1-4])(?![\\p{L}\\p{N}])").matcher(l); k.pri = pm.find() ? Integer.parseInt(pm.group(2)) : 4;
-                          k.title = cleanTask(l.replaceAll("<!--[^>]*?-->", "").replaceFirst("^\\s*[-*+] \\[.\\] ", "- [ ] ")).replaceAll("(?i)(^|\\s)p[1-4](?![\\p{L}\\p{N}])", " ").replaceAll("(?iu)(^|\\s)#(görev|gorev)\\b", " ").replaceAll("\\s+", " ").trim();
+                          k.title = cleanTask(l.replaceAll("<!--[^>]*?-->", "").replaceFirst("^\\s*(?:[-*+]|\\d+\\.)\\s+\\[.\\]\\s*", "- [ ] ")).replaceAll("(?i)(^|\\s)p[1-4](?![\\p{L}\\p{N}])", " ").replaceAll("(?iu)(^|\\s)#(görev|gorev)\\b", " ").replaceAll("\\s+", " ").trim();
                           k.raw = l; k.rec = l.contains("🔁") || l.contains("↻");
                           { int ind = indent(l), qi = Math.min(ind, 30); k.ind = ind; k.parent = qi > 0 ? stk[qi - 1] : null; for (int z = qi; z < stk.length; z++) stk[z] = null; stk[qi] = k;
                             for (int j = li + 1; j < LL.length; j++) {
@@ -5135,21 +5135,33 @@ jobs:
                   } catch (Exception e) { }
                   return false;
               }
+              static String recurringLine(String line) {
+                  Matcher r = Pattern.compile("🔁\\s*(her\\s+\\S+)").matcher(line);
+                  if (!r.find()) return null;
+                  String repeat = r.group(1).toLowerCase(TR);
+                  if (!repeat.matches("her (gün|sabah|akşam|hafta|ay|yıl|pazartesi|salı|çarşamba|perşembe|cuma|cumartesi|pazar)")) return null;
+                  Matcher md = Pattern.compile("📅\\s?(\\d{4}-\\d{2}-\\d{2})").matcher(line);
+                  boolean found = md.find();
+                  String next = nextDue(found ? md.group(1) : today(), repeat);
+                  if (today().equals(next)) next = nextDue(next, repeat);
+                  if (next == null) return null;
+                  return found ? md.replaceFirst("📅 " + next) : line.replace("🔁", "📅 " + next + " 🔁");
+              }
               static synchronized String gvTick(Context c, String id, String line) {
                   org.json.JSONArray a = gvRead(c); if (a == null) return "Görev bulunamadı";
                   try {
                       for (int i = 0; i < a.length(); i++) {
                           org.json.JSONObject o = a.getJSONObject(i); if (!o.optString("id").equals(id)) continue;
-                          String[] B = o.optString("body", "").split("\n", -1); boolean ok = false;
-                          for (int k = 0; k < B.length; k++) if (B[k].equals(line) && B[k].matches("^\\s*[-*+] \\[ \\] .*")) { B[k] = B[k].replaceFirst("\\[ \\]", "[x]"); ok = true; break; }
+                          String[] B = o.optString("body", "").split("\n", -1); boolean ok = false; String updated = null;
+                          for (int k = 0; k < B.length; k++) if (B[k].equals(line) && B[k].matches("^\\s*(?:[-*+]|\\d+\\.)\\s+\\[ \\]\\s*.*")) { updated = recurringLine(B[k]); B[k] = updated != null ? updated : B[k].replaceFirst("\\[ \\]", "[x]"); ok = true; break; }
                           if (!ok) return "Görev bulunamadı (değişmiş olabilir)";
                           o.put("body", String.join("\n", B));
                           Files.write(gvFile(c).toPath(), a.toString().getBytes(StandardCharsets.UTF_8));
                           android.content.SharedPreferences sp = c.getSharedPreferences("n", Context.MODE_PRIVATE);
                           org.json.JSONArray q = new org.json.JSONArray(sp.getString("gvq", "[]"));
-                          q.put(new org.json.JSONObject().put("id", id).put("line", line).put("done", true));
+                          if (updated != null) q.put(new org.json.JSONObject().put("op","rep").put("id",id).put("old",line).put("nw",updated)); else q.put(new org.json.JSONObject().put("id", id).put("line", line).put("done", true));
                           sp.edit().putString("gvq", q.toString()).apply();
-                          return "Tamamlandı ✓";
+                          return updated == null ? "Tamamlandı ✓" : "Sonraki tarih ayarlandı";
                       }
                   } catch (Exception e) { return "Kaydedilemedi"; }
                   return "Görev bulunamadı";
@@ -5687,7 +5699,7 @@ jobs:
 
           public class TodayWidget extends AppWidgetProvider {
               static SharedPreferences sp(Context c) { return c.getSharedPreferences("n", Context.MODE_PRIVATE); }
-              static String src(Context c, int id) { return sp(c).getString("tsrc_" + id, ""); }
+              static String src(Context c, int id) { String s = sp(c).getString("tsrc_" + id, "*"); return s.isEmpty() ? "" : "*"; }
               static String grp(Context c, int id) { return sp(c).getString("tgrp_" + id, "date"); }
               static String sort(Context c, int id) { return sp(c).getString("tsort_" + id, "date"); }
               static boolean dark(Context c, int id) { return "dark".equals(sp(c).getString("ttheme_" + id, "light")); }
