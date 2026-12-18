@@ -48,7 +48,7 @@ jobs:
             compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
             kotlinOptions { jvmTarget = '17' }
           }
-          dependencies { implementation 'androidx.webkit:webkit:1.11.0'; implementation 'com.google.mlkit:text-recognition:16.0.1'; implementation 'com.google.ai.edge.litertlm:litertlm-android:0.16.1'; implementation 'org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2' }
+          dependencies { implementation 'androidx.webkit:webkit:1.11.0'; implementation 'com.google.mlkit:text-recognition:16.0.1'; implementation 'com.google.ai.edge.litertlm:litertlm-android:0.20.1'; implementation 'org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2' }
           EOF_NOTLARIM
           mkdir -p "app/src/main"
           cat > "app/src/main/AndroidManifest.xml" <<'EOF_NOTLARIM'
@@ -2005,27 +2005,57 @@ jobs:
               private var path: String? = null
               @JvmStatic var backendName: String = ""
 
+              private fun diagnostic(file: java.io.File): String {
+                  if (file.name != "gemma-4-E2B-it.litertlm") return "Dosya: " + file.length() + " bayt"
+                  return try {
+                      val digest = java.security.MessageDigest.getInstance("SHA-256")
+                      val buffer = ByteArray(512 * 1024)
+                      file.inputStream().use { input ->
+                          while (true) {
+                              val n = input.read(buffer)
+                              if (n < 0) break
+                              digest.update(buffer, 0, n)
+                          }
+                      }
+                      val hex = digest.digest().joinToString("") { "%02x".format(it.toInt() and 255) }
+                      if (hex == "3bbd6af6e175fec302cf1a0ebbbf13a0dd15a446215e20abec980042d9f27415")
+                          "Gemma 4 E2B dosyası doğrulandı. Yeniden indirmen gerekmiyor."
+                      else "Dosya bilinen Gemma 4 E2B sürümüyle eşleşmiyor. Farklı bir sürüm veya eksik indirme olabilir. SHA-256: " + hex
+                  } catch (e: Exception) { "Model dosyası okunamadı: " + e.message }
+              }
+
               @JvmStatic @Synchronized
               fun ensure(modelPath: String, cache: String): String? {
-                  return try {
-                      if (engine == null || path != modelPath) {
-                          try { engine?.close() } catch (t: Throwable) { }
-                          engine = null
-                          var e: Engine? = null
-                          try {
-                              val g = Engine(EngineConfig(modelPath = modelPath, backend = Backend.GPU(), cacheDir = cache))
-                              runBlocking { g.initialize() }
-                              e = g; backendName = "GPU"
-                          } catch (t: Throwable) { e = null }
-                          if (e == null) {
-                              val c = Engine(EngineConfig(modelPath = modelPath, backend = Backend.CPU(), cacheDir = cache))
-                              runBlocking { c.initialize() }
-                              e = c; backendName = "CPU"
-                          }
-                          engine = e; path = modelPath
+                  val file = java.io.File(modelPath)
+                  val key = modelPath + ":" + file.length() + ":" + file.lastModified()
+                  if (engine != null && path == key) return null
+                  close()
+                  backendName = ""
+                  if (!file.isFile || !file.canRead()) return "Model dosyasına erişilemiyor. Depolamayı kontrol et."
+                  val errors = mutableListOf<String>()
+                  for (mode in listOf("CPU", "GPU")) {
+                      var pending: Engine? = null
+                      try {
+                          val dir = java.io.File(cache, "lm20-" + mode + "-" + key.hashCode())
+                          val cachePath = if (mode == "GPU" && (dir.isDirectory || dir.mkdirs())) dir.absolutePath else ":nocache"
+                          val cfg = EngineConfig(modelPath = modelPath,
+                              backend = if (mode == "CPU") Backend.CPU(threadCount = 2) else Backend.GPU(),
+                              maxNumTokens = 2048, cacheDir = cachePath)
+                          val candidate = Engine(cfg)
+                          pending = candidate
+                          candidate.initialize()
+                          engine = candidate
+                          path = key
+                          backendName = mode
+                          return null
+                      } catch (t: Throwable) {
+                          try { pending?.close() } catch (_: Throwable) {}
+                          if (t is OutOfMemoryError) return "Bellek yetersiz. Diğer uygulamaları kapatıp yeniden dene."
+                          val info = t.toString().replace(modelPath, file.name)
+                          errors.add(mode + ": " + if (info.length > 1800) info.take(350) + " … " + info.takeLast(1450) else info)
                       }
-                      null
-                  } catch (t: Throwable) { engine = null; path = null; t.toString() }
+                  }
+                  return diagnostic(file) + "\n" + errors.joinToString("\n")
               }
 
               @JvmStatic @Synchronized
