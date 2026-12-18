@@ -854,20 +854,30 @@ var LLM_URL='https://huggingface.co/litert-community/gemma-4-E2B-it-litert-lm/re
 function llmInfo(){try{var A=window.AndroidFS;return A&&A.llmInfo?JSON.parse(A.llmInfo()):null}catch(e){return null}}
 function llmMode(){return aiGet('nl.llm.mode','auto')}
 window.nlLlmDraw=nlLlmDraw;function nlLlmDraw(){var el=document.getElementById('nlllm');if(!el)return;var i=llmInfo();if(!i){el.innerHTML='<p>Bu özellik için yeni APK gerekiyor.</p>';return}
- var E=function(x){return String(x==null?'':x).replace(/[&<>"]/g,function(c){return{'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]})},G=function(b){return (b/1073741824).toFixed(2).replace('.',',')+' GB'},h='';
+ var E=function(x){return String(x==null?'':x).replace(/[&<>"]/g,function(c){return{'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]})},G=function(b){return (b/1073741824).toFixed(2).replace('.',',')+' GiB'},h='';
  if(i.downloading)h+='<p>İniyor… <b>%'+i.pct+'</b> ('+G(i.done)+' / '+G(i.total)+'). İndirmeyi telefonun indirme servisi yapıyor: uygulamayı kapatabilir, ekranı kilitleyebilirsin; bildirimden takip edebilirsin.</p>'+(i.err?'<p style="opacity:.75">'+E(i.err)+'</p>':'')+'<div class="r" style="justify-content:flex-start"><button class="s" id="nlllmx">Durdur</button></div>';
- else if(i.ready)h+='<p>✓ Hazır: <b>'+E(i.name)+'</b> ('+G(i.size)+')</p>';
- else h+='<p>İnternet yokken ya da API anahtarı olmadan asistan telefondaki modeli kullanır. Önerilen model Gemma 4 E2B (yaklaşık 2,6 GB). Hafıza kartı varsa oraya iner.</p>'+(i.err?'<p style="color:#d93025">İndirme durdu: '+E(i.err)+'. Tekrar basınca yeniden başlar.</p>':'')+'<div class="r" style="justify-content:flex-start"><button class="s" id="nlllmd">Gemma 4 E2B indir (2,6 GB)</button></div>';
+ else if(i.ready)h+='<p>Model dosyası bulundu: <b>'+E(i.name)+'</b> ('+G(i.size)+')</p>';
+ else h+='<p>İnternet yokken ya da API anahtarı olmadan asistan telefondaki modeli kullanır. Önerilen model Gemma 4 E2B (yaklaşık 2,48 GB). Hafıza kartı varsa oraya iner.</p>'+(i.err?'<p style="color:#d93025">İndirme durdu: '+E(i.err)+'. Tekrar basınca yeniden başlar.</p>':'')+'<div class="r" style="justify-content:flex-start"><button class="s" id="nlllmd">Gemma 4 E2B indir (2,48 GB)</button></div>';
  var other=(i.found||[]).filter(function(f){return f.path!==i.path});
  if(other.length&&!i.downloading)h+='<p>Telefonda bulunan model dosyaları:</p>'+other.map(function(f){return '<div class="r" style="justify-content:space-between;margin:0 0 6px"><span style="font-size:13px;overflow-wrap:anywhere">'+E(f.name)+' · '+G(f.size)+'</span><button class="s" data-llmuse="'+E(f.path)+'">Kullan</button></div>'}).join('');
  if(i.ready&&!i.downloading){var m=llmMode();h+='<p>Ne zaman kullanılsın?</p><div class="seg" id="nlllmm"><button data-m="auto" class="'+(m==='auto'?'on':'')+'">İnternet ya da anahtar yokken</button><button data-m="always" class="'+(m==='always'?'on':'')+'">Her zaman telefondaki</button></div>'+
-  '<p style="margin-top:10px">Dene:</p><div class="r" style="justify-content:flex-start;gap:6px"><input id="nlllmq" placeholder="Bir soru yaz" style="flex:1;min-width:0"><button class="s" id="nlllmt">Sor</button></div><p id="nlllmo" style="white-space:pre-wrap"></p>'}
+  '<p style="margin-top:10px">Dene:</p><div class="r" style="justify-content:flex-start;gap:6px"><input id="nlllmq" placeholder="Bir soru yaz" style="flex:1;min-width:0"><button class="s" id="nlllmt">Sor</button></div><p id="nlllmo" role="status" style="white-space:pre-wrap;overflow-wrap:anywhere;word-break:break-word;max-width:100%;user-select:text;-webkit-user-select:text"></p>'}
  el.innerHTML=h;var A=window.AndroidFS;
  var d=document.getElementById('nlllmd');if(d)d.onclick=function(){A.llmDownload(LLM_URL,LLM_NAME);setTimeout(nlLlmDraw,600)};
  var x=document.getElementById('nlllmx');if(x)x.onclick=function(){A.llmCancel();setTimeout(nlLlmDraw,800)};
  el.querySelectorAll('[data-llmuse]').forEach(function(b){b.onclick=function(){A.llmUse(b.getAttribute('data-llmuse'));nlLlmDraw()}});
  var mm=document.getElementById('nlllmm');if(mm)mm.onclick=function(e){var b=e.target.closest('[data-m]');if(!b)return;aiSet('nl.llm.mode',b.dataset.m==='auto'?'':b.dataset.m);nlLlmDraw()};
- var t=document.getElementById('nlllmt');if(t)t.onclick=function(){var q=(document.getElementById('nlllmq').value||'').trim();if(!q)return;var o=document.getElementById('nlllmo');o.textContent='Düşünüyor… (ilk soruda model açılırken 10–30 sn sürebilir)';var t0=Date.now();llmSample(q,{}).then(function(r){o.textContent=r.text+'\n\n('+Math.round((Date.now()-t0)/1000)+' sn)'},function(e){o.textContent='Hata: '+e.message})};
+ var t=document.getElementById('nlllmt');if(t)t.onclick=async function(){
+  var q=(document.getElementById('nlllmq').value||'').trim();if(!q||t.disabled)return;
+  var o=document.getElementById('nlllmo'),t0=Date.now();
+  t.disabled=true;t.textContent='Bekle…';o.textContent='Model açılıyor… İlk deneme ve gerekirse dosya kontrolü zaman alabilir.';
+  try{
+   var r=await llmSample(q,{onText:function(p){if(p.text)o.textContent=p.text}});
+   o.textContent=r.text?'✓ Model yanıt verdi ('+Math.round((Date.now()-t0)/1000)+' sn)\n\n'+r.text:'Model açıldı ancak yanıt boş geldi.';
+  }catch(e){
+   o.textContent='Hata: '+String(e.message||e);
+  }finally{t.disabled=false;t.textContent='Sor'}
+ };
  if(i.downloading&&document.body.contains(el))setTimeout(nlLlmDraw,1000)}
 var LLMQ={};window.__llmProg=function(id,st,t){var p=LLMQ[id];if(!p||!p.o||!p.o.onText)return;try{p.o.onText({text:t?t:(st==='load'?'⏳ Telefondaki model açılıyor… (ilk seferde 30 sn – 1 dk sürebilir)':'✍️ Telefondaki model yazıyor…')})}catch(x){}};window.__llmDone=function(id,res,err){var p=LLMQ[id];if(!p)return;delete LLMQ[id];if(err)p.rej(aiErr(err,'llm'));else p.res(res||'')};
 function llmText(input){var t=llmText0(input),M=3000;if(t.length<=M)return t;
