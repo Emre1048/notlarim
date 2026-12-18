@@ -19,7 +19,7 @@ jobs:
           java-version: '17'
       - uses: gradle/actions/setup-gradle@v4
         with:
-          gradle-version: '8.9'
+          gradle-version: '8.13'
       - name: Projeyi hazirla
         run: |
           cat > "settings.gradle" <<'EOF_NOTLARIM'
@@ -29,12 +29,12 @@ jobs:
           include ':app'
           EOF_NOTLARIM
           cat > "build.gradle" <<'EOF_NOTLARIM'
-          plugins { id 'com.android.application' version '8.5.2' apply false; id 'org.jetbrains.kotlin.android' version '2.2.0' apply false }
+          plugins { id 'com.android.application' version '8.13.2' apply false; id 'org.jetbrains.kotlin.android' version '2.3.0' apply false }
           EOF_NOTLARIM
           cat > "gradle.properties" <<'EOF_NOTLARIM'
           android.useAndroidX=true
           android.suppressUnsupportedCompileSdk=35
-          org.gradle.jvmargs=-Xmx2g
+          org.gradle.jvmargs=-Xmx4g
           EOF_NOTLARIM
           mkdir -p "app"
           cat > "app/build.gradle" <<'EOF_NOTLARIM'
