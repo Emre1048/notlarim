@@ -5504,12 +5504,12 @@ jobs:
               static String numList(Context c) {
                   JSONArray map = new JSONArray(); StringBuilder g = new StringBuilder(), h = new StringBuilder(); int n = 0, gn = 0;
                   try {
-                      List<Store.Task> ts = Store.tasks(c, "");
+                      List<Store.Task> ts = Store.tasks(c, "*");
                       if (ts != null) for (Store.Task k : ts) {
-                          if (gn >= 15) break;
+                          if (g.length() > 3000) break;
                           n++; gn++;
                           map.put(new JSONObject().put("t", "g").put("file", k.file).put("id", k.id == null ? "" : k.id).put("raw", k.raw).put("title", k.title));
-                          g.append("\n").append(n).append(". ").append(k.pri == 1 ? "🔴 " : k.pri == 2 ? "🟠 " : k.pri == 3 ? "🔵 " : "").append(k.over ? "⚠️ " : "").append(k.time != null && !k.time.isEmpty() ? k.time + " " : "").append(k.title);
+                          g.append("\n").append(n).append(". ").append(k.pri == 1 ? "🔴 " : k.pri == 2 ? "🟠 " : k.pri == 3 ? "🔵 " : "").append(k.over ? "⚠️ " : "").append(k.title).append(k.date != null && !k.date.equals("9999") ? " · " + dShort(k.date) : "").append(k.time != null && !k.time.isEmpty() ? " " + k.time : "");
                       }
                       if (ts != null && ts.size() > gn) g.append("\n… +").append(ts.size() - gn).append(" görev daha");
                   } catch (Throwable e) { }
@@ -5523,9 +5523,16 @@ jobs:
                   } catch (Throwable e) { }
                   P(c).edit().putString("pmap", map.toString()).apply();
                   StringBuilder r = new StringBuilder();
-                  if (gn > 0) r.append("📋 Görevler:").append(g);
+                  if (gn > 0) r.append("📋 Görevler (").append(gn).append("):").append(g);
                   if (h.length() > 0) r.append(r.length() > 0 ? "\n\n" : "").append("🎯 Alışkanlıklar:").append(h);
                   return r.toString();
+              }
+              static String dShort(String d) {
+                  try {
+                      java.time.LocalDate x = java.time.LocalDate.parse(d), t = java.time.LocalDate.now();
+                      if (x.equals(t)) return "bugün"; if (x.equals(t.plusDays(1))) return "yarın"; if (x.equals(t.minusDays(1))) return "dün";
+                      return x.getDayOfMonth() + "." + String.format("%02d", x.getMonthValue());
+                  } catch (Throwable e) { return d; }
               }
               /** Sadece numara(lar)dan oluşan mesaj (ör. "2", "1 3", "yaptım 2") → son listedeki görev/alışkanlığı tikler. Değilse null. */
               static String numCmd(Context c, String raw) {
