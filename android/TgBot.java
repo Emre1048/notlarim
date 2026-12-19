@@ -192,7 +192,7 @@ public class TgBot extends BroadcastReceiver {
     static final class Report {
         final JSONArray map = new JSONArray();
         String tasks, habits;
-        int taskCount;
+        int habitCount;
     }
     static String cleanLabel(String x) {
         if (x == null) return "";
@@ -219,6 +219,18 @@ public class TgBot extends BroadcastReceiver {
         StringBuilder g = new StringBuilder(), h = new StringBuilder();
         int gn = 0, hn = 0, gt = 0, ht = 0;
         try {
+            List<String[]> zs = Store.zen9(c);
+            for (String[] z : zs) if (!"1".equals(z[2])) ht++;
+            for (String[] z : zs) {
+                if ("1".equals(z[2])) continue;
+                String item = (r.map.length() + 1) + ". " + cleanLabel(z[1]);
+                JSONObject entry = new JSONObject().put("t", "h").put("id", z[0]).put("title", z[1]);
+                if (!addCompact(h, item, hn)) break;
+                r.map.put(entry); hn++;
+            }
+        } catch (Throwable e) { }
+        r.habitCount = hn;
+        try {
             List<Store.Task> ts = Store.tasks(c, "*");
             if (ts != null) {
                 gt = ts.size();
@@ -234,18 +246,6 @@ public class TgBot extends BroadcastReceiver {
                 }
             }
         } catch (Throwable e) { }
-        r.taskCount = gn;
-        try {
-            List<String[]> zs = Store.zen9(c);
-            for (String[] z : zs) if (!"1".equals(z[2])) ht++;
-            for (String[] z : zs) {
-                if ("1".equals(z[2])) continue;
-                String item = (r.map.length() + 1) + ". " + cleanLabel(z[1]);
-                JSONObject entry = new JSONObject().put("t", "h").put("id", z[0]).put("title", z[1]);
-                if (!addCompact(h, item, hn)) break;
-                r.map.put(entry); hn++;
-            }
-        } catch (Throwable e) { }
         r.tasks = reportText("📋 Görevler", gt, gn, g, "Açık görev yok 🎉");
         r.habits = reportText("🎯 Kalanlar", ht, hn, h, "Bugünün kalan alışkanlığı yok 🎉");
         return r;
@@ -255,14 +255,14 @@ public class TgBot extends BroadcastReceiver {
     static JSONArray reportMap(Report r, boolean tasks, boolean habits) {
         JSONArray map = new JSONArray();
         for (int i = 0; i < r.map.length(); i++) {
-            boolean show = i < r.taskCount ? tasks : habits;
+            boolean show = i < r.habitCount ? habits : tasks;
             map.put(show ? r.map.opt(i) : JSONObject.NULL);
         }
         return map;
     }
     static long[] sendReport(Context c, long chat, long replyTo, Report r, boolean tasks, boolean habits) {
-        long g = tasks ? sendId(c, chat, r.tasks, replyTo) : 0;
         long h = habits ? sendId(c, chat, r.habits, replyTo) : 0;
+        long g = tasks ? sendId(c, chat, r.tasks, replyTo) : 0;
         SharedPreferences p = P(c);
         SharedPreferences.Editor e = p.edit();
         if (g > 0) e.putString("report_" + g, reportMap(r, true, false).toString());
