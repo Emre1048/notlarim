@@ -491,7 +491,7 @@ jobs:
               }
 
               static Cards.Card find(Context c, String path, String id) {
-                  for (Cards.Card k : Cards.all(c)) if (k.id.equals(id) && k.file.getAbsolutePath().equals(path)) return k;
+                  for (Cards.Card k : Cards.allRaw(c)) if (k.id.equals(id) && k.file.getAbsolutePath().equals(path)) return k;
                   return null;
               }
 
@@ -1108,7 +1108,9 @@ jobs:
 
               static int depth(String l) { int d = 0; while (d < l.length() && l.charAt(d) == '\t') d++; return d; }
 
-              static List<Card> all(Context c) {
+              /** Kopya destelerdeki aynı kartlar widget'ta bir kez görünür. */
+              static List<Card> all(Context c) { List<Card> o = new ArrayList<>(); java.util.Set<String> seen = new java.util.HashSet<>(); for (Card k : allRaw(c)) if (!k.pano || seen.add(ckey(k))) o.add(k); return o; }
+              static List<Card> allRaw(Context c) {
                   List<Card> out = new ArrayList<>();
                   File r = Store.root(c);
                   /* Pano desteleri: #kart etiketli not = deste; her satır "soru :: cevap" ya da soru + girintili cevap; tekrar bilgisi satır sonunda <!--k:i,e,r,d--> */
@@ -1238,18 +1240,27 @@ jobs:
                   return mm == null ? null : mm.optJSONObject("sr");
               }
 
-              /** Kartı dosyadan siler: Pano satırı ve girintili alt satırları. */
+              /** Kartı dosyadan siler: Pano satırı ve girintili alt satırları. Aynı kart başka (kopya) destelerde de varsa onlardan da siler. */
+              static String ckey(Card k) { return (k.front + "\u0000" + k.back).toLowerCase(Store.TR).replaceAll("\\s+", " ").trim(); }
+              static String lineText(String l) { return clean(l.replaceAll("\\s*<!--[ok]:[^>]*?-->", "").replaceFirst("^\\s*[-*+]\\s+(\\[.\\]\\s*)?", "").replaceAll("!\\[\\[[^\\]]*\\]\\]", "")); }
               static boolean delete(Context c, Card k) {
-                  try {
-                      if (!k.pano) return false;
-                      int li = Integer.parseInt(k.id.substring(k.id.lastIndexOf(':') + 1));
-                      String[] ls = Store.read(k.file).replace("\r\n", "\n").split("\n", -1); if (li >= ls.length) return false;
-                      String chk = clean(ls[li].replaceAll("\\s*<!--[ok]:[^>]*?-->", "").replaceFirst("^\\s*[-*+]\\s+(\\[.\\]\\s*)?", "").replaceAll("!\\[\\[[^\\]]*\\]\\]", ""));
-                      if (!chk.startsWith(k.front)) return false;
-                      int e = li; while (e + 1 < ls.length && !ls[e + 1].trim().isEmpty() && (ls[e + 1].startsWith(" ") || ls[e + 1].startsWith("\t"))) e++;
-                      List<String> o = new ArrayList<>(); for (int i = 0; i < ls.length; i++) if (i < li || i > e) o.add(ls[i]);
-                      return Store.write(k.file, String.join("\n", o));
-                  } catch (Exception x) { return false; }
+                  if (!k.pano) return false;
+                  String key = ckey(k); java.util.Map<File, List<Card>> by = new java.util.LinkedHashMap<>();
+                  for (Card x : allRaw(c)) if (x.pano && ckey(x).equals(key)) { List<Card> l = by.get(x.file); if (l == null) by.put(x.file, l = new ArrayList<>()); l.add(x); }
+                  if (by.isEmpty()) { List<Card> l = new ArrayList<>(); l.add(k); by.put(k.file, l); }
+                  boolean ok = false;
+                  for (java.util.Map.Entry<File, List<Card>> en : by.entrySet()) try {
+                      List<String> ls = new ArrayList<>(java.util.Arrays.asList(Store.read(en.getKey()).replace("\r\n", "\n").split("\n", -1)));
+                      List<Integer> idx = new ArrayList<>(); for (Card x : en.getValue()) idx.add(Integer.parseInt(x.id.substring(x.id.lastIndexOf(':') + 1)));
+                      java.util.Collections.sort(idx, java.util.Collections.reverseOrder()); boolean ch = false;
+                      for (int li : idx) {
+                          if (li >= ls.size() || !lineText(ls.get(li)).startsWith(k.front)) { li = -1; for (int q = 0; q < ls.size(); q++) { String t = lineText(ls.get(q)); if (!ls.get(q).startsWith(" ") && !ls.get(q).startsWith("\t") && (t.equals(k.front) || t.startsWith(k.front + " ::") || t.startsWith(k.front + "::"))) { li = q; break; } } if (li < 0) continue; }
+                          int e = li; while (e + 1 < ls.size() && !ls.get(e + 1).trim().isEmpty() && (ls.get(e + 1).startsWith(" ") || ls.get(e + 1).startsWith("\t"))) e++;
+                          for (int q = e; q >= li; q--) ls.remove(q); ch = true;
+                      }
+                      if (ch && Store.write(en.getKey(), String.join("\n", ls))) ok = true;
+                  } catch (Exception x) { }
+                  return ok;
               }
               static boolean grade(Context c, Card k, int g) { return gradeWith(c, k, g, 0); }
               /** "Sonra göster": ms sonra yeniden sor (uygulamadaki 10 dk … 1 yıl seçenekleri). */
@@ -3070,7 +3081,7 @@ jobs:
                   super.onCreate(b);
                   Intent in = getIntent(); from = in.getStringExtra("from"); nid = in.getIntExtra("nid", 0);
                   String path = in.getStringExtra("path"), id = in.getStringExtra("id");
-                  for (Cards.Card x : Cards.all(this)) if (x.id.equals(id) && x.file.getAbsolutePath().equals(path)) { k = x; break; }
+                  for (Cards.Card x : Cards.allRaw(this)) if (x.id.equals(id) && x.file.getAbsolutePath().equals(path)) { k = x; break; }
                   if (k == null) { finish(); return; }
                   ScrollView sv = new ScrollView(this);
                   LinearLayout root = new LinearLayout(this); root.setOrientation(LinearLayout.VERTICAL); root.setPadding(px(18), px(16), px(18), px(16));
