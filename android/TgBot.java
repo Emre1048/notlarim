@@ -265,9 +265,12 @@ public class TgBot extends BroadcastReceiver {
         long g = tasks ? sendId(c, chat, r.tasks, replyTo) : 0;
         SharedPreferences p = P(c);
         SharedPreferences.Editor e = p.edit();
-        if (g > 0) e.putString("report_" + g, reportMap(r, true, false).toString());
-        if (h > 0) e.putString("report_" + h, reportMap(r, false, true).toString());
-        if (g > 0 || h > 0) e.putString("pmap", reportMap(r, g > 0, h > 0).toString());
+        // Aynı rapor çiftindeki iki mesaj, aynı numara eşlemesini paylaşır.
+        // Tek mesaj istendiyse yalnız gerçekten gönderilen maddeler işaretlenebilir.
+        String sentMap = reportMap(r, g > 0, h > 0).toString();
+        if (g > 0) e.putString("report_" + g, sentMap);
+        if (h > 0) e.putString("report_" + h, sentMap);
+        if (g > 0 || h > 0) e.putString("pmap", sentMap);
         java.util.ArrayList<Long> old = new java.util.ArrayList<>();
         for (String key : p.getAll().keySet()) if (key.startsWith("report_")) {
             try { old.add(Long.parseLong(key.substring(7))); } catch (Exception ignored) { }
