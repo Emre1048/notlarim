@@ -132,6 +132,7 @@ jobs:
                 <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_counters_info" />
               </receiver>
               <receiver android:name=".CardNotify" android:exported="false" />
+              <receiver android:name=".CounterQuiz" android:exported="false" />
               <receiver android:name=".TgBot" android:exported="false" />
               <receiver android:name=".PanoWidget" android:exported="false" android:label="Notlarım: Pano">
                 <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
@@ -1467,6 +1468,41 @@ jobs:
                   TextView d = new TextView(this); d.setText("Deste: yukarıdan seçtiğin deste (" + Cards.deckName(Cards.deck(this)) + "). Bugün bekleyen yoksa tüm kartlardan sorar.");
                   d.setTextColor(0xFF808080); d.setTextSize(12.5f); d.setPadding(px(4), px(10), 0, px(6));
                   notif.addView(d);
+                  drawCounterNotif(sp);
+              }
+
+              void drawCounterNotif(android.content.SharedPreferences sp) {
+                  head(notif, "📅 SAYAÇ BİLDİRİMİ");
+                  TextView i1 = new TextView(this); i1.setText("Doğum günü, yıldönümü ve geri sayımlar için. O günün bildirimi her zaman gelir; ayrıca önceden haber verebilir.");
+                  i1.setTextColor(0xFF808080); i1.setTextSize(13); i1.setPadding(px(4), 0, 0, px(4)); notif.addView(i1);
+                  java.util.Set<String> days = new java.util.HashSet<>(java.util.Arrays.asList(sp.getString("sn_days", "1").split(",")));
+                  LinearLayout s1 = row("Önceden haber ver (birden çok seçebilirsin)");
+                  int[] dv = {1, 2, 3, 7}; String[] dl = {"1 gün önce", "2 gün önce", "3 gün önce", "1 hafta önce"};
+                  s1.addView(chip("Sadece o gün", days.isEmpty() || (days.size() == 1 && days.contains("")), v -> { sp.edit().putString("sn_days", "").apply(); Reminders.scheduleAsync(this); drawNotif(); }));
+                  for (int i = 0; i < dv.length; i++) { final String k = String.valueOf(dv[i]); s1.addView(chip(dl[i], days.contains(k), v -> {
+                      java.util.Set<String> ns = new java.util.TreeSet<>(); for (String x : sp.getString("sn_days", "1").split(",")) if (!x.trim().isEmpty()) ns.add(x.trim());
+                      if (!ns.remove(k)) ns.add(k); sp.edit().putString("sn_days", String.join(",", ns)).apply(); Reminders.scheduleAsync(this); drawNotif(); })); }
+                  int hr = sp.getInt("sn_hour", 9);
+                  LinearLayout s2 = row("Saat");
+                  for (int h : new int[]{7, 8, 9, 10, 12, 18, 20, 21}) { final int hh = h; s2.addView(chip((h < 10 ? "0" : "") + h + ":00", hr == h, v -> { sp.edit().putInt("sn_hour", hh).apply(); Reminders.scheduleAsync(this); drawNotif(); })); }
+                  head(notif, "🧠 EZBER SORUSU");
+                  boolean qo = CounterQuiz.on(this);
+                  TextView i2 = new TextView(this); i2.setText(qo ? "Ara ara bir önemli günü sorar. Cevaba bakıp Bilemedim dersen daha sık, Bildim dersen daha seyrek gelir." : "Kapalı. Açarsan önemli günleri kart gibi sorar, ezberlersin.");
+                  i2.setTextColor(0xFF808080); i2.setTextSize(13); i2.setPadding(px(4), 0, 0, px(4)); notif.addView(i2);
+                  LinearLayout q0 = row("Durum");
+                  q0.addView(chip("Kapalı", !qo, v -> { sp.edit().putBoolean("sq_on", false).apply(); CounterQuiz.reset(this); drawNotif(); }));
+                  q0.addView(chip("Açık", qo, v -> {
+                      if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED) requestPermissions(new String[]{android.Manifest.permission.POST_NOTIFICATIONS}, 6);
+                      sp.edit().putBoolean("sq_on", true).apply(); CounterQuiz.reset(this); drawNotif(); }));
+                  q0.addView(chip("Şimdi dene", false, v -> new Thread(() -> { boolean ok = CounterQuiz.fireNow(getApplicationContext()); if (!ok) runOnUiThread(() -> android.widget.Toast.makeText(this, "Henüz sayaç yok: #doğumgünü, #yıldönümü ya da #gerisayım etiketli bir not ekle.", android.widget.Toast.LENGTH_LONG).show()); }).start()));
+                  int qe = CounterQuiz.every(this);
+                  LinearLayout q1 = row("Ne sıklıkla (sessiz saatler kartlarla aynı)");
+                  int[] qm = {60, 120, 240, 720, 1440}; String[] ql = {"Saatte bir", "2 saatte bir", "4 saatte bir", "Günde 2", "Günde 1"};
+                  for (int i = 0; i < qm.length; i++) { final int m = qm[i]; q1.addView(chip(ql[i], qe == m, v -> { sp.edit().putInt("sq_min", m).apply(); CounterQuiz.reset(this); drawNotif(); })); }
+                  int md = CounterQuiz.mode(this);
+                  LinearLayout q2 = row("Sorduğu");
+                  String[] mdl = {"Tarih → hangi gün?", "Ad → tarihi?", "Karışık"};
+                  for (int i = 0; i < 3; i++) { final int x = i; q2.addView(chip(mdl[i], md == x, v -> { sp.edit().putInt("sq_mode", x).apply(); drawNotif(); })); }
               }
 
               void head(LinearLayout list, String s) {
@@ -3358,8 +3394,14 @@ jobs:
                   for (Store.Counter k : Store.counters(c)) {
                       if (k.next == null) continue;
                       String what = k.what == null || k.what.isEmpty() ? k.title : k.title + " (" + k.what + ")";
-                      Item a = new Item(); a.at = at(k.next, 9, 0); a.title = "Bugün"; a.body = what; a.tab = "sayaclar"; out.add(a);
-                      Item b = new Item(); b.at = a.at - 86400000L; b.title = "Yarın"; b.body = what; b.tab = "sayaclar"; out.add(b);
+                      android.content.SharedPreferences snp = c.getSharedPreferences("n", Context.MODE_PRIVATE);
+                      int snh = snp.getInt("sn_hour", 9);
+                      Item a = new Item(); a.at = at(k.next, snh, 0); a.title = "Bugün"; a.body = what; a.tab = "sayaclar"; out.add(a);
+                      for (String ds : snp.getString("sn_days", "1").split(",")) {
+                          int dd; try { dd = Integer.parseInt(ds.trim()); } catch (Exception e) { continue; }
+                          if (dd <= 0) continue;
+                          Item b = new Item(); b.at = a.at - dd * 86400000L; b.title = dd == 1 ? "Yarın" : dd == 7 ? "1 hafta sonra" : dd + " gün sonra"; b.body = what; b.tab = "sayaclar"; out.add(b);
+                      }
                   }
                   return out;
               }
@@ -3370,6 +3412,7 @@ jobs:
 
               static void schedule(Context c) {
                   CardNotify.schedule(c);
+                  CounterQuiz.schedule(c);
                   try {
                       long now = System.currentTimeMillis(), next = Long.MAX_VALUE;
                       for (Item it : items(c)) if (it.at > now && it.at < next) next = it.at;
@@ -4568,7 +4611,7 @@ jobs:
                   Counter x = new Counter(); x.kind = kind; x.path = path; x.pin = line.contains("📌");
                   String rest = (line.substring(0, Math.min(d[3], line.length())) + " " + (d[4] <= line.length() ? line.substring(d[4]) : ""));
                   x.title = rest.replaceAll("<!--[^>]*?-->", "").replaceFirst("^\\s*(?:[-*+]|\\d+[.)])\\s+(?:\\[[ xX]\\]\\s*)?", "").replaceAll("(^|\\s)#[\\p{L}\\p{N}_\\-/]+", "$1")
-                          .replaceAll("[📅⏰]\\s*\\S*", "").replace("📌", "").replaceAll("\\s\\^[\\w-]+\\s*$", "").replaceAll("\\s*[-–:,]\\s*$", "").replaceAll("\\s+", " ").trim();
+                          .replaceAll("[📅⏰]\\s*\\S*", "").replace("📌", "").replaceAll("\\s\\^[\\w-]+\\s*$", "").replaceAll("\\s*[-–:,]+\\s*$", "").replaceAll("\\s+", " ").trim();
                   if (x.title.isEmpty()) x.title = "Sayaç";
                   int ty = t.get(Calendar.YEAR); x.what = "";
                   if (kind.equals("since")) {
