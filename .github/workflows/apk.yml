@@ -829,6 +829,8 @@ jobs:
                   final Runnable go = () -> {
                       String t = in.getText().toString().trim();
                       if (t.isEmpty()) { dlg.dismiss(); return; }
+                      Store.TP pr = Store.parseTask(this, t);
+                      if (!pr.title.isEmpty() && (pr.date != null || pr.time != null || pr.pri < 4)) { t = pr.title; if (qd == null) { qd = pr.date; if (qt == null) qt = pr.time; } if (qp == 4) qp = pr.pri; }
                       addSub(t, qd, qt, qp);
                       dlg.dismiss();
                   };
