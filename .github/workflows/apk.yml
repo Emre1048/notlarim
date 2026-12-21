@@ -4737,13 +4737,35 @@ jobs:
                   m = Pattern.compile("\\s(her gün|her hafta|her ay|her yıl|hafta içi|her (\\d+) (gün|hafta|ay|yıl)|her (pazartesi|salı|çarşamba|perşembe|cuma|cumartesi|pazar))(?=\\s)").matcher(low);
                   if (m.find()) { rec = m.group(1); t = t.substring(0, m.start()) + " " + t.substring(m.end()); low = t.toLowerCase(TR); }
                   // tarih
-                  String[][] rel = {{"bugün", "0"}, {"yarın", "1"}, {"öbür gün", "2"}, {"haftaya", "7"}};
-                  for (String[] r : rel) {
-                      int k = low.indexOf(" " + r[0] + " ");
-                      if (k >= 0) { date = day(Integer.parseInt(r[1])); t = t.substring(0, k) + " " + t.substring(k + r[0].length() + 1); low = t.toLowerCase(TR); break; }
+                  m = Pattern.compile("\\s(bugün|yarın|öbür gün|haftaya)(?:'?[ae]|'?[dt][ae]|ki)?(?=\\s)").matcher(low);
+                  if (m.find()) {
+                      String w0 = m.group(1); date = day(w0.equals("bugün") ? 0 : w0.equals("yarın") ? 1 : w0.equals("öbür gün") ? 2 : 7);
+                      t = t.substring(0, m.start()) + " " + t.substring(m.end()); low = t.toLowerCase(TR);
                   }
                   if (date == null) {
-                      m = Pattern.compile("\\s(\\d{1,2})\\s(ocak|şubat|mart|nisan|mayıs|haziran|temmuz|ağustos|eylül|ekim|kasım|aralık)(?:\\s(\\d{4}))?(?=\\s)").matcher(low);
+                      // 2026-12-25 · 25.12.2026 · 25/12 · 25.12 (gün.ay; ay 12'den büyükse saat sayılır)
+                      m = Pattern.compile("\\s(?:(\\d{4})-(\\d{1,2})-(\\d{1,2})|(\\d{1,2})([./])(\\d{1,2})(?:[./](\\d{2,4}))?)(?:'?[dt][ae]|'?[ye]e?)?(?=\\s)").matcher(low);
+                      while (m.find()) {
+                          int yy, mo, dd;
+                          if (m.group(1) != null) { yy = Integer.parseInt(m.group(1)); mo = Integer.parseInt(m.group(2)); dd = Integer.parseInt(m.group(3)); }
+                          else {
+                              dd = Integer.parseInt(m.group(4)); mo = Integer.parseInt(m.group(6));
+                              if (m.group(7) == null && m.group(5).equals(".") && mo > 12) continue;
+                              if (m.group(7) == null && m.group(5).equals(".") && low.substring(0, m.start()).endsWith("saat")) continue;
+                              yy = m.group(7) == null ? 0 : Integer.parseInt(m.group(7)); if (yy > 0 && yy < 100) yy += 2000;
+                          }
+                          if (mo < 1 || mo > 12 || dd < 1 || dd > 31) continue;
+                          Calendar d = Calendar.getInstance(); d.set(Calendar.HOUR_OF_DAY, 0); d.set(Calendar.MINUTE, 0); d.set(Calendar.SECOND, 0); d.set(Calendar.MILLISECOND, 0);
+                          Calendar today0 = (Calendar) d.clone();
+                          d.set(yy > 0 ? yy : d.get(Calendar.YEAR), mo - 1, dd);
+                          if (yy == 0 && d.before(today0)) d.add(Calendar.YEAR, 1);
+                          date = new SimpleDateFormat("yyyy-MM-dd", Locale.US).format(d.getTime());
+                          t = t.substring(0, m.start()) + " " + t.substring(m.end()); low = t.toLowerCase(TR);
+                          break;
+                      }
+                  }
+                  if (date == null) {
+                      m = Pattern.compile("\\s(\\d{1,2})\\s(ocak|şubat|mart|nisan|mayıs|haziran|temmuz|ağustos|eylül|ekim|kasım|aralık)(?:\\s(\\d{4}))?(?:'?[dt][ae]|'?[ae])?(?=\\s)").matcher(low);
                       if (m.find()) {
                           Calendar d = Calendar.getInstance(); d.set(Calendar.HOUR_OF_DAY, 0); d.set(Calendar.MINUTE, 0); d.set(Calendar.SECOND, 0); d.set(Calendar.MILLISECOND, 0);
                           int mo = java.util.Arrays.asList(AYLAR).indexOf(m.group(2));
@@ -4897,7 +4919,7 @@ jobs:
                   String[] ws = first.toLowerCase(TR).replaceAll("[.!?…]+$", "").trim().split("\\s+");
                   String lastW = ws[ws.length - 1];
                   boolean jour = JOUR.matcher(first).find() || FEEL.matcher(first).find(), fut = FUT1.matcher(first).find();
-                  if (text.matches("(?s)^\\s*-\\s\\[\\s?\\]\\s.*") || tp.pri < 4)
+                  if (text.matches("(?s)^\\s*-\\s\\[\\s?\\]\\s.*") || tp.pri < 4 || tp.rec != null || (hasWhen && !jour && !tp.title.isEmpty()))
                       return describe(c, "gorev", text.replaceFirst("^\\s*-\\s\\[\\s?\\]\\s", ""), idx, null);
                   return describe(c, "not", text, idx, null);
               }
