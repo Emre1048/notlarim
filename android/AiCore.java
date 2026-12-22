@@ -65,8 +65,8 @@ class AiCore {
     }
     static String sys(String ctx) {
         return "Sen Emre'nin not uygulaması Pano'daki yardımcısısın. Cevabın saatin küçük ekranında okunacak: Türkçe, çok kısa (en çok 3-4 satır), sade yaz. "
-                + "Yalnızca aşağıdaki notlara dayan; notlarda olmayan bir şeyi uydurma, yoksa öyle söyle. Notları buradan değiştiremezsin. Bugün: "
-                + new java.text.SimpleDateFormat("d.MM.yyyy EEEE", TR).format(new java.util.Date()) + ".\n\nNOTLAR:\n" + (ctx.isEmpty() ? "(henüz not yok)" : ctx);
+                + "Notlarla ilgili sorularda aşağıdaki notlara, uygulamanın kullanımı sorulursa kılavuza dayan; olmayan bir şeyi uydurma, yoksa öyle söyle. Notları buradan değiştiremezsin. Bugün: "
+                + new java.text.SimpleDateFormat("d.MM.yyyy EEEE", TR).format(new java.util.Date()) + ".\n\n" + AiAct.GUIDE + "\nNOTLAR:\n" + (ctx.isEmpty() ? "(henüz not yok)" : ctx);
     }
     static String claude(Context c, String q, String ctx) throws Exception {
         SharedPreferences p = ai(c); String m = p.getString("model", ""); if (m.isEmpty()) m = "claude-sonnet-5-5";
@@ -91,7 +91,7 @@ class AiCore {
         String[] parts = ctx.split("\n(?=### )"); List<String[]> sc = new ArrayList<>(); String[] ws = q.toLowerCase(TR).split("[^\\p{L}\\p{N}]+");
         for (String pa : parts) { int s = 0; String lo = pa.toLowerCase(TR); for (String w : ws) if (w.length() > 2 && lo.contains(w)) s++; sc.add(new String[]{String.valueOf(s), pa}); }
         java.util.Collections.sort(sc, (a, b) -> Integer.parseInt(b[0]) - Integer.parseInt(a[0]));
-        StringBuilder nb = new StringBuilder(); for (String[] x : sc) { if (nb.length() + x[1].length() > 3000) continue; nb.append(x[1]).append('\n'); }
+        StringBuilder nb = new StringBuilder(); for (String[] x : sc) { if (nb.length() + x[1].length() > 2400) continue; nb.append(x[1]).append('\n'); }
         final String id = "s" + System.currentTimeMillis(); final String[] res = new String[2]; final boolean[] done = {false}; final Object lock = new Object();
         android.content.BroadcastReceiver r = new android.content.BroadcastReceiver() { @Override public void onReceive(Context cc, Intent i) {
             if (!id.equals(i.getStringExtra("id")) || !i.getBooleanExtra("done", false)) return;

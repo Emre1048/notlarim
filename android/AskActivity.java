@@ -91,7 +91,7 @@ public class AskActivity extends Activity {
         card.addView(status);
 
         LinearLayout row = new LinearLayout(this); row.setGravity(Gravity.CENTER_VERTICAL); row.setPadding(0, px(8), 0, 0);
-        ed = new EditText(this); ed.setHint("Bir şey sor…"); ed.setTextColor(INK); ed.setHintTextColor(MUT); ed.setTextSize(17);
+        ed = new EditText(this); ed.setHint("Sor ya da ekle…"); ed.setTextColor(INK); ed.setHintTextColor(MUT); ed.setTextSize(17);
         ed.setBackground(round(FIELD, 26)); ed.setPadding(px(18), px(12), px(18), px(12));
         ed.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES | InputType.TYPE_TEXT_FLAG_MULTI_LINE); ed.setMaxLines(4);
         ed.setImeOptions(EditorInfo.IME_ACTION_SEND); ed.setRawInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);
@@ -155,6 +155,33 @@ public class AskActivity extends Activity {
         int max = Math.round(getResources().getDisplayMetrics().heightPixels * 0.5f);
         sc.post(() -> { if (sc.getHeight() > max) { sc.getLayoutParams().height = max; sc.requestLayout(); } sc.fullScroll(View.FOCUS_DOWN); });
     }
+    /** Asistanın ekleme önerisi: satırlara dokununca o satır çıkar/girer; "Ekle" demeden hiçbir şey yazılmaz. */
+    void proposal(List<AiAct.Cmd> cs, String[] turn) {
+        LinearLayout box = new LinearLayout(this); box.setOrientation(LinearLayout.VERTICAL); box.setBackground(round(FIELD, 16)); box.setPadding(px(14), px(10), px(14), px(10));
+        final TextView add = new TextView(this);
+        for (AiAct.Cmd k : cs) {
+            TextView r = new TextView(this); r.setTextColor(INK); r.setTextSize(16); r.setLineSpacing(0, 1.15f); r.setText(AiAct.label(this, k)); r.setPadding(0, px(7), 0, px(7));
+            if (cs.size() > 1) r.setOnClickListener(v -> { if (!add.isEnabled()) return; k.on = !k.on; r.setAlpha(k.on ? 1f : .35f); r.setPaintFlags(k.on ? r.getPaintFlags() & ~android.graphics.Paint.STRIKE_THRU_TEXT_FLAG : r.getPaintFlags() | android.graphics.Paint.STRIKE_THRU_TEXT_FLAG); });
+            box.addView(r);
+        }
+        LinearLayout bt = new LinearLayout(this); bt.setGravity(Gravity.END | Gravity.CENTER_VERTICAL); bt.setPadding(0, px(6), 0, 0);
+        TextView no = new TextView(this); no.setText("Vazgeç"); no.setTextColor(MUT); no.setTextSize(15); no.setPadding(px(16), px(9), px(16), px(9)); bt.addView(no);
+        add.setText("Ekle"); add.setTextColor(ACC_INK); add.setTextSize(15); add.setTypeface(Typeface.DEFAULT_BOLD); add.setPadding(px(22), px(9), px(22), px(9)); add.setBackground(round(ACC, 999)); bt.addView(add);
+        box.addView(bt);
+        no.setOnClickListener(v -> { add.setEnabled(false); turn[1] = turn[1] + "\n(Emre vazgeçti, eklenmedi.)"; bt.removeAllViews(); box.setAlpha(.5f); });
+        add.setOnClickListener(v -> {
+            if (!add.isEnabled()) return; add.setEnabled(false);
+            int ok = 0; List<String> bad = new ArrayList<>();
+            for (AiAct.Cmd k : cs) if (k.on) { String e; try { e = AiAct.run(this, k); } catch (Throwable x) { e = String.valueOf(x.getMessage()); } if (e == null) ok++; else bad.add(e); }
+            bt.removeAllViews(); TextView d = new TextView(this); d.setTextSize(15); d.setTextColor(bad.isEmpty() ? Color.parseColor("#8FD6A4") : Color.parseColor("#F2B8B5"));
+            d.setText((ok > 0 ? "✓ Eklendi" + (ok > 1 ? " (" + ok + ")" : "") : bad.isEmpty() ? "Seçili satır yok" : "") + (bad.isEmpty() ? "" : (ok > 0 ? " · " : "") + String.join("\n", bad))); bt.addView(d);
+            turn[1] = turn[1] + (ok > 0 ? "\n(Emre onayladı, eklendi.)" : "\n(Eklenemedi.)");
+            if (ok > 0) { Store.updateAll(this); Reminders.scheduleAsync(this); }
+        });
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT); lp.topMargin = px(8); list.addView(box, lp);
+        int max = Math.round(getResources().getDisplayMetrics().heightPixels * 0.5f);
+        sc.post(() -> { if (sc.getHeight() > max) { sc.getLayoutParams().height = max; sc.requestLayout(); } sc.fullScroll(View.FOCUS_DOWN); });
+    }
     /** **kalın**, # başlık ve - madde işaretlerini sade yazıya çevirir */
     CharSequence md(String s) {
         SpannableStringBuilder out = new SpannableStringBuilder();
@@ -194,7 +221,10 @@ public class AskActivity extends Activity {
             h.post(() -> {
                 busy = false; send.setAlpha(1f);
                 if (a == null) { setStatus(null); bubble("assistant", "_Cevap alınamadı._\n" + String.join("\n", errs)); return; }
-                chat.add(new String[]{"assistant", a}); bubble("assistant", a);
+                final String[] turn = {"assistant", a}; chat.add(turn);
+                List<AiAct.Cmd> cs = AiAct.parse(a); String say = AiAct.strip(a);
+                bubble("assistant", say.isEmpty() ? cs.isEmpty() ? a : "Bunu ekleyeyim mi?" : say);
+                if (!cs.isEmpty()) { AiAct.resolve(this, cs); proposal(cs, turn); }
                 setStatus(v + " · " + Math.max(1, Math.round(ms / 1000f)) + " sn");
             });
         }).start();
@@ -223,9 +253,8 @@ public class AskActivity extends Activity {
     }
     String sys(String ctx) {
         return "Sen Emre'nin not uygulaması Pano'daki yardımcısısın. Türkçe, kısa ve net cevap ver; Markdown kullan (listeler için - , yapılacaklar için - [ ]). "
-                + "Yalnızca aşağıdaki notlara dayan; notlarda olmayan bir şeyi uydurma, yoksa öyle söyle. Bu küçük pencerede notları değiştiremezsin: değişiklik istenirse "
-                + "bunu uygulamadaki asistandan (sağ üstteki ↗) yapabileceğini kısaca söyle. Bugün: " + new java.text.SimpleDateFormat("d.MM.yyyy", TR).format(new java.util.Date())
-                + ".\n\nNOTLAR:\n" + (ctx.isEmpty() ? "(henüz not yok)" : ctx);
+                + "Notlarla ilgili sorularda aşağıdaki notlara, uygulamanın kullanımı sorulursa kılavuza dayan; olmayan bir şeyi uydurma, yoksa öyle söyle. Bugün: "
+                + new java.text.SimpleDateFormat("d.MM.yyyy EEEE", TR).format(new java.util.Date()) + ".\n\n" + AiAct.GUIDE + "\n" + AiAct.CMD + "\nNOTLAR:\n" + (ctx.isEmpty() ? "(henüz not yok)" : ctx);
     }
 
     /* ---------- çevrimiçi ---------- */
@@ -276,12 +305,12 @@ public class AskActivity extends Activity {
         String path = getSharedPreferences("n", MODE_PRIVATE).getString("llm_path", "");
         if (path.isEmpty() || !new File(path).isFile()) throw new Exception("telefonda model yok");
         String q = chat.get(chat.size() - 1)[1].toLowerCase(TR);
-        // küçük model için: soruyla ilgili notlar önce, en çok 3000 harf
+        // küçük model için: soruyla ilgili notlar önce, en çok 1700 harf
         String[] parts = ctx.split("\n(?=### )"); List<String[]> sc0 = new ArrayList<>();
         String[] ws = q.split("[^\\p{L}\\p{N}]+");
         for (String pa : parts) { int s = 0; String lo = pa.toLowerCase(TR); for (String w : ws) if (w.length() > 2 && lo.contains(w)) s++; sc0.add(new String[]{String.valueOf(s), pa}); }
         java.util.Collections.sort(sc0, (a, b) -> Integer.parseInt(b[0]) - Integer.parseInt(a[0]));
-        StringBuilder nb = new StringBuilder(); for (String[] x : sc0) { if (nb.length() + x[1].length() > 3000) { if (nb.length() == 0) nb.append(x[1], 0, Math.min(3000, x[1].length())); continue; } nb.append(x[1]).append('\n'); }
+        StringBuilder nb = new StringBuilder(); for (String[] x : sc0) { if (nb.length() + x[1].length() > 1700) { if (nb.length() == 0) nb.append(x[1], 0, Math.min(1700, x[1].length())); continue; } nb.append(x[1]).append('\n'); }
         StringBuilder pr = new StringBuilder();
         int from = Math.max(0, chat.size() - 5);
         for (int i = from; i < chat.size(); i++) pr.append(chat.get(i)[0].equals("user") ? "" : "Asistan: ").append(chat.get(i)[1]).append("\n\n");
