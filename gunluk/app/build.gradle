@@ -1,0 +1,10 @@
+plugins { id 'com.android.application' }
+android {
+  namespace 'com.emre.gunluk'
+  compileSdk 35
+  defaultConfig { applicationId 'com.emre.gunluk'; minSdk 29; targetSdk 34; versionCode((System.getenv('GITHUB_RUN_NUMBER') ?: '1') as Integer); versionName '1.' + (System.getenv('GITHUB_RUN_NUMBER') ?: '0') }
+  signingConfigs { sabit { storeFile file('notlarim.jks'); storePassword 'notlarim123'; keyAlias 'notlarim'; keyPassword 'notlarim123' } }
+  buildTypes { debug { signingConfig signingConfigs.sabit } }
+  compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
+}
+dependencies { implementation 'androidx.webkit:webkit:1.11.0' }
