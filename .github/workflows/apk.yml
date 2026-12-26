@@ -3,7 +3,6 @@ on:
   push:
     paths:
       - 'index.html'
-      - 'gunluk.html'
       - '.github/workflows/apk.yml'
       - 'android/**'
   workflow_dispatch:
@@ -80,10 +79,6 @@ jobs:
                   android:configChanges="orientation|screenSize|keyboardHidden|uiMode" android:windowSoftInputMode="adjustResize">
                 <intent-filter><action android:name="android.intent.action.MAIN" /><category android:name="android.intent.category.LAUNCHER" /></intent-filter>
                 <meta-data android:name="android.app.shortcuts" android:resource="@xml/shortcuts" />
-              </activity>
-              <activity android:name=".GunlukActivity" android:exported="true" android:launchMode="singleTask" android:taskAffinity=".gunluk" android:label="Günlük" android:icon="@mipmap/ic_gunluk"
-                  android:configChanges="orientation|screenSize|keyboardHidden|uiMode" android:windowSoftInputMode="adjustResize">
-                <intent-filter><action android:name="android.intent.action.MAIN" /><category android:name="android.intent.category.LAUNCHER" /></intent-filter>
               </activity>
               <activity android:name=".InputActivity" android:exported="false" android:theme="@style/Alt" android:excludeFromRecents="true" android:taskAffinity=".giris"
                   android:windowSoftInputMode="stateAlwaysVisible|adjustResize" />
@@ -2203,8 +2198,6 @@ jobs:
                       if ("0".equals(r) && n < 50 && web != null) new android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(() -> openPath(p, n + 1), 300);
                   });
               }
-              /** Açılacak sayfa: Günlük ekranı bunu değiştirir. */
-              String page() { return "index.html"; }
               private static final String HOST = "appassets.androidplatform.net";
 
               static File root() { return Environment.getExternalStorageDirectory(); }
@@ -2229,8 +2222,7 @@ jobs:
                   final WebViewAssetLoader.AssetsPathHandler aph = new WebViewAssetLoader.AssetsPathHandler(this);
                   {
                       android.content.SharedPreferences lp = LP();
-                      if (!page().equals("index.html")) liveUse = false;
-                      else if (liveReady()) {
+                      if (liveReady()) {
                           if (lp.getBoolean("pending", false)) { lp.edit().putBoolean("bad", true).putBoolean("pending", false).putString("msg", "Son indirilen sürüm açılmadı; APK sürümüne dönüldü").apply(); liveUse = false; }
                           else { liveUse = true; lp.edit().putBoolean("pending", true).putBoolean("fresh", false).apply(); }
                       } else liveUse = false;
@@ -2296,8 +2288,8 @@ jobs:
                   setContentView(web);
                   String tab = getIntent().getStringExtra("tab");
                   pendingOpen = getIntent().getStringExtra("open");
-                  web.loadUrl("https://" + HOST + "/assets/" + page() + (tab != null ? "#" + tab : ""));
-                  if (page().equals("index.html")) liveCheck(false);
+                  web.loadUrl("https://" + HOST + "/assets/index.html" + (tab != null ? "#" + tab : ""));
+                  liveCheck(false);
               }
 
               // ---- canlı güncelleme: arayüz GitHub'dan çekilir, açılmazsa APK sürümüne dönülür ----
@@ -2428,10 +2420,6 @@ jobs:
                       });
                   }
                   @JavascriptInterface public void gvCache(String j) { Store.gvWrite(MainActivity.this, j); Store.updateAll(MainActivity.this); }
-                  /** Günlük'ten Notlarım'da not açar (yol Pano/… biçiminde; boşsa ana ekran). */
-                  @JavascriptInterface public void openNote(String path) { runOnUiThread(() -> { Intent in = new Intent(MainActivity.this, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK); if (path != null && !path.isEmpty()) in.putExtra("tab", "pano").putExtra("open", path); startActivity(in); }); }
-                  /** Günlük bir görev notunu dosyada değiştirince widget'ın önbelleği de güncellensin. */
-                  @JavascriptInterface public void gvSync(String id, String title, String body) { Store.gvSync(MainActivity.this, id, title, body); }
                   @JavascriptInterface public String gvTake() { return Store.gvTake(MainActivity.this); }
                   @JavascriptInterface public void liveTick() { liveCheck(false); }
                   @JavascriptInterface public void liveOk() { LP().edit().putBoolean("pending", false).apply(); }
@@ -5172,26 +5160,6 @@ jobs:
               static synchronized void gvWrite(Context c, String j) {
                   try { Files.write(gvFile(c).toPath(), j.getBytes(StandardCharsets.UTF_8)); int n = 0; try { n = new org.json.JSONArray(j).length(); } catch (Exception e) { } c.getSharedPreferences("n", Context.MODE_PRIVATE).edit().putLong("gvAt", System.currentTimeMillis()).putInt("gvN", n).apply(); } catch (Exception e) { }
               }
-              /** Dosyadan gelen gövdeyi önbelleğe koyar; uygulamanın henüz işlemediği widget değişikliklerini üstüne yeniden uygular. */
-              static synchronized void gvSync(Context c, String id, String title, String body) {
-                  try {
-                      org.json.JSONArray a = gvRead(c); if (a == null) return;
-                      for (int i = 0; i < a.length(); i++) {
-                          org.json.JSONObject o = a.getJSONObject(i); String oid = o.optString("id");
-                          if (!(oid.equals(id) || oid.equals("p_" + id) || o.optString("title").equals(title))) continue;
-                          List<String> B = new ArrayList<>(java.util.Arrays.asList(body.split("\n", -1)));
-                          org.json.JSONArray q = new org.json.JSONArray(c.getSharedPreferences("n", Context.MODE_PRIVATE).getString("gvq", "[]"));
-                          for (int k = 0; k < q.length(); k++) {
-                              org.json.JSONObject x = q.getJSONObject(k); if (!x.optString("id").equals(oid)) continue;
-                              if (x.optString("op").equals("add")) { if (!B.contains(x.optString("text"))) B.add(x.optString("text")); }
-                              else if (x.optString("op").equals("rep")) { int z = B.indexOf(x.optString("old")); if (z >= 0) { if (x.has("nw")) B.set(z, x.optString("nw")); else B.remove(z); } }
-                          }
-                          o.put("body", String.join("\n", B).replaceAll("\\s+$", ""));
-                          Files.write(gvFile(c).toPath(), a.toString().getBytes(StandardCharsets.UTF_8));
-                          return;
-                      }
-                  } catch (Exception e) { }
-              }
               static synchronized String gvTake(Context c) {
                   android.content.SharedPreferences sp = c.getSharedPreferences("n", Context.MODE_PRIVATE);
                   String q = sp.getString("gvq", "[]"); sp.edit().putString("gvq", "[]").apply(); return q;
@@ -6326,22 +6294,9 @@ jobs:
             <background android:drawable="@color/ic_bg" /><foreground android:drawable="@drawable/ic_fg" />
           </adaptive-icon>
           EOF_NOTLARIM
-          cat > "app/src/main/res/mipmap-anydpi-v26/ic_gunluk.xml" <<'EOF_NOTLARIM'
-          <?xml version="1.0" encoding="utf-8"?>
-          <adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
-            <background android:drawable="@color/ic_gbg" /><foreground android:drawable="@drawable/ic_gfg" />
-          </adaptive-icon>
-          EOF_NOTLARIM
-          cat > "app/src/main/res/drawable/ic_gfg.xml" <<'EOF_NOTLARIM'
-          <?xml version="1.0" encoding="utf-8"?>
-          <vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
-            <path android:fillColor="#FFFFFFFF" android:pathData="M41,31h26a5,5 0 0 1 5,5v36a5,5 0 0 1 -5,5h-26a5,5 0 0 1 -5,-5v-36a5,5 0 0 1 5,-5z" />
-            <path android:fillColor="#FF8E5CF6" android:pathData="M41,42a2,2 0 1 0 4,0a2,2 0 1 0 -4,0zM46,54a2,2 0 1 0 4,0a2,2 0 1 0 -4,0zM46,66a2,2 0 1 0 4,0a2,2 0 1 0 -4,0zM48,40.4h18v3.2h-18zM53,52.4h13v3.2h-13zM53,64.4h9v3.2h-9z" />
-          </vector>
-          EOF_NOTLARIM
           mkdir -p "app/src/main/res/values"
           cat > "app/src/main/res/values/colors.xml" <<'EOF_NOTLARIM'
-          <resources><color name="ic_bg">#7B5CF0</color><color name="ic_gbg">#8E5CF6</color></resources>
+          <resources><color name="ic_bg">#7B5CF0</color></resources>
           EOF_NOTLARIM
           cat > "app/src/main/res/values/strings.xml" <<'EOF_NOTLARIM'
           <resources>
@@ -6471,7 +6426,6 @@ jobs:
           echo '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' | base64 -d > app/notlarim.jks
           mkdir -p app/src/main/assets
           cp index.html app/src/main/assets/index.html
-          cp gunluk.html app/src/main/assets/gunluk.html
           mkdir -p app/src/main/java/com/emre/notlarim && cp android/*.java app/src/main/java/com/emre/notlarim/
       - name: APK derle
         run: gradle assembleDebug --no-daemon
