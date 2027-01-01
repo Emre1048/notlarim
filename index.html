@@ -724,6 +724,22 @@ function kb(){try{var A=window.AndroidFS||(null)||(null);if(A&&A.showKb)A.showKb
 document.addEventListener("pointerdown",function(){lt=Date.now()},true);document.addEventListener("touchstart",function(){lt=Date.now()},{capture:true,passive:true});
 document.addEventListener("focusin",function(e){if(ed(e.target)&&Date.now()-lt<1500)setTimeout(kb,30)},true);
 document.addEventListener("pointerup",function(e){var t=e.target&&e.target.closest?e.target.closest("input,textarea,[contenteditable],[contenteditable=true]"):null;if(t&&ed(t)&&document.activeElement===t)setTimeout(kb,30)},true)})();
+var desktopFS=!!(AFS&&AFS.pickFolder),unsavedDocs=new Map(),retryTimers=new Map();
+function showSaveStatus(){
+ var box=document.getElementById('nlDesktopSave');
+ if(!unsavedDocs.size){if(box)box.remove();return}
+ if(!box){
+  box=document.createElement('div');box.id='nlDesktopSave';box.setAttribute('role','status');
+  box.style.cssText='position:fixed;right:14px;bottom:76px;max-width:calc(100vw - 60px);z-index:99999;padding:10px 14px;background:#922723;color:white;border-radius:12px;font:14px system-ui;overflow-wrap:anywhere';
+  box.innerHTML='<span></span> <button type="button" style="padding:5px 10px;border:0;border-radius:6px;color:#922723;background:white">Tekrar dene</button>';
+  box.lastChild.onclick=function(){unsavedDocs.forEach(function(_,id){queue(id)})};
+  document.body.appendChild(box)
+ }
+ var path=unsavedDocs.values().next().value;
+ box.title='Klasörün erişilebilir ve yazılabilir olduğunu kontrol et. Kaydedilmeden uygulamadan çıkma.\n'+Array.from(unsavedDocs.values()).map(aabs).join('\n');
+ var msg='Kaydedilemedi · '+path+(unsavedDocs.size>1?' (+'+(unsavedDocs.size-1)+')':'');
+ if(box.firstChild.textContent!==msg)box.firstChild.textContent=msg
+}
 function nlWriteFail(path){if(document.getElementById('nlWF')||/(^|\/)\.notlarim\//.test(path))return;var b=document.createElement('div');b.id='nlWF';b.style.cssText='position:fixed;left:12px;right:12px;bottom:calc(84px + env(safe-area-inset-bottom));z-index:99999;background:#b3261e;color:#fff;border-radius:16px;padding:12px 14px;font:14px -apple-system,Roboto,sans-serif;box-shadow:0 8px 24px rgba(0,0,0,.3)';b.innerHTML='<b>Notlar dosyaya kaydedilemiyor</b><br>Değişiklikler Drive klasörüne ve widget\'a gitmiyor ('+String(path).replace(/[<&]/g,'')+'). Notlarım için “Tüm dosyalara erişim” iznini aç.<div style="display:flex;gap:8px;margin-top:10px"><button style="flex:1;border:0;border-radius:10px;padding:9px;font:inherit;font-weight:700;background:#fff;color:#b3261e">İzni aç</button><button style="border:0;border-radius:10px;padding:9px 12px;font:inherit;background:rgba(255,255,255,.2);color:#fff">Kapat</button></div>';b.querySelectorAll('button')[0].onclick=function(){try{AFS.requestAccess()}catch(e){}};b.querySelectorAll('button')[1].onclick=function(){b.remove()};document.body.appendChild(b)}
 function aabs(p){p=norm(p);return AROOT+(p?'/'+p:'')}
 function b64(buf){var s='',a=new Uint8Array(buf);for(var i=0;i<a.length;i+=8192)s+=String.fromCharCode.apply(null,a.subarray(i,i+8192));return btoa(s)}
@@ -732,7 +748,9 @@ if(AFS){
  fileH=async function(path){var a=aabs(path);return{getFile:async function(){var st=AFS.stat(a);if(!st)throw E('ENOENT',path);st=JSON.parse(st);if(st.dir)throw E('EISDIR',path);
   return{lastModified:st.mtime,size:st.size,text:async function(){var t=AFS.readText(a);if(t==null)throw E('ENOENT',path);return t},arrayBuffer:async function(){var bin=atob(AFS.readBase64(a)||''),u=new Uint8Array(bin.length);for(var i=0;i<bin.length;i++)u[i]=bin.charCodeAt(i);return u.buffer}}}}};
  readText=async function(path){var t=AFS.readText(aabs(path));if(t==null)throw E('ENOENT',path);return t};
- writeAny=async function(path,data){if(AFS.reschedule&&!/(^|\/)\.notlarim\//.test(path)){clearTimeout(window.__rsT);window.__rsT=setTimeout(function(){try{AFS.reschedule()}catch(e){}},2000)}var a=aabs(path),m;if(typeof data==='string')m=AFS.writeText(a,data);else{var buf=(typeof Blob!=='undefined'&&data instanceof Blob)?await data.arrayBuffer():(data.buffer?data.buffer.slice(data.byteOffset,data.byteOffset+data.byteLength):data);m=AFS.writeBase64(a,b64(buf))}if(m<0){try{nlWriteFail(path)}catch(_){}throw E('EIO',path)}return m};
+ writeAny=async function(path,data,docWrite){if(AFS.reschedule&&!/(^|\/)\.notlarim\//.test(path)){clearTimeout(window.__rsT);window.__rsT=setTimeout(function(){try{AFS.reschedule()}catch(e){}},2000)}var a=aabs(path),m;if(typeof data==='string')m=AFS.writeText(a,data);else{var buf=(typeof Blob!=='undefined'&&data instanceof Blob)?await data.arrayBuffer():(data.buffer?data.buffer.slice(data.byteOffset,data.byteOffset+data.byteLength):data);m=AFS.writeBase64(a,b64(buf))}if(m<0){if(desktopFS){var err=E('EIO',path);err.failedPath=path;
+ if(!docWrite&&!/(^|\/)\.notlarim\//.test(path))note('Dosya kaydedilemedi: '+path);
+ throw err}try{nlWriteFail(path)}catch(_){}throw E('EIO',path)}return m};
  removeP=async function(path){AFS.remove(aabs(path))};
  listDir=async function(path){var l=AFS.list(aabs(path));if(l==null)return null;return JSON.parse(l).map(function(e){var rel=(path?path+'/':'')+e.name;return{name:e.name,kind:e.dir?'directory':'file',h:{getFile:function(){if(e.mtime!=null&&!e.dir)return Promise.resolve({lastModified:e.mtime,size:e.size,text:async function(){var t=AFS.readText(aabs(rel));if(t==null)throw E('ENOENT',rel);return t},arrayBuffer:function(){return fileH(rel).then(function(h){return h.getFile()}).then(function(f){return f.arrayBuffer()})}});return fileH(rel).then(function(h){return h.getFile()})}}}})};
 }
@@ -756,18 +774,33 @@ async function writeDoc(id){var x=store.get(id),old=pathOf.get(id);
  var o=SER.out(id,x,ctx());if(!o)return;var want=fullPath(o),path=want;
  if(old&&old.slice(0,old.lastIndexOf('/')+1)===o.dir)path=old;else path=await uniq(want,id);
  if(lastTxt.get(path)===o.text&&old===path)return;
- var m=await writeAny(path,o.text);
+ var m=await writeAny(path,o.text,true);
  if(old&&old!==path){try{await removeP(old)}catch(e){}idOf.delete(old);mt.delete(old);lastTxt.delete(old)}
  pathOf.set(id,path);idOf.set(path,id);mt.set(path,m);lastTxt.set(path,o.text);manifest[id]=path;saveManifest();gvIndex();
  if(id==='m_blocks'){var lim=new Date(Date.now()-14*864e5).toLocaleDateString('sv-SE');store.forEach(function(v,k){if(k.indexOf('m_c-')===0&&k.slice(4)>=lim)queue(k)})}}
 window.__nlFlushW=function(){wq.forEach(function(t,id){clearTimeout(t);wq.delete(id);run(id)});return chain.then(function(){try{if(AFS&&AFS.reschedule)AFS.reschedule()}catch(e){}})};
 function queue(id){clearTimeout(wq.get(id));wq.set(id,setTimeout(function(){wq.delete(id);run(id)},250))}
-var chain=Promise.resolve();function run(id){chain=chain.then(function(){return writeDoc(id)}).catch(function(e){console.error('yazılamadı',id,e);note('Dosya yazılamadı: '+(e&&e.message||e))})}
+var chain=Promise.resolve();function run(id,attempt){
+ clearTimeout(retryTimers.get(id));retryTimers.delete(id);
+ chain=chain.then(async function(){
+  await writeDoc(id);
+  if(unsavedDocs.delete(id))showSaveStatus()
+ }).catch(function(e){
+  if(desktopFS&&e&&e.failedPath){
+   unsavedDocs.set(id,e.failedPath);
+   if(!attempt&&!document.getElementById("nlDesktopSave")){
+    retryTimers.set(id,setTimeout(function(){retryTimers.delete(id);if(unsavedDocs.has(id)&&!wq.has(id))run(id,1)},900))
+   }else showSaveStatus();
+   return
+  }
+  console.error('yazılamadı',id,e);note('Dosya yazılamadı: '+(e&&e.message||e))
+ })
+}
 var mtm=null;function saveManifest(){clearTimeout(mtm);mtm=setTimeout(function(){writeAny('.notlarim/dizin.json',JSON.stringify(manifest)).catch(function(){})},800)}
 function setDoc(id,data){var had=store.has(id)&&!(store.get(id)||{}).__gone;store.set(id,clone(data));queue(id);emit([{t:had?'modified':'added',id:id}])}
 function delDoc(id){if(!store.has(id))return;store.delete(id);queue(id);emit([{t:'removed',id:id}])}
 async function scanFiles(){var found=[];
- for(var i=0;i<SER.DIRS.length;i++){var dir=SER.DIRS[i],ents=await listDir(dir);if(!ents)continue;
+ for(var i=0;i<SER.DIRS.length;i++){var dir=SER.DIRS[i],ents=await listDir(dir);if(!ents){if(desktopFS&&polling)throw E('EIO',dir);continue;}
   for(var j=0;j<ents.length;j++){var e=ents[j];if(e.kind!=='file')continue;if(!/\.(md|json)$/i.test(e.name))continue;if(dir==='.notlarim'&&e.name==='dizin.json')continue;if(dir==='Mandala'&&e.name!=='Hedefler.md')continue;
    found.push({path:dir+'/'+e.name,h:e.h})}}
  return found}
@@ -789,9 +822,9 @@ function requestPoll(delay){clearTimeout(pollTimer);pollTimer=setTimeout(functio
 var polling=false;
 async function poll(){if(polling||wq.size||document.hidden)return;polling=true;var changes=[];
  try{var files=await scanFiles(),present={};
-  for(var i=0;i<files.length;i++){var f=files[i];present[f.path]=1;var file=await f.h.getFile();if(mt.get(f.path)===file.lastModified)continue;
+  for(var i=0;i<files.length;i++){var f=files[i];present[f.path]=1;if(unsavedDocs.has(idOf.get(f.path)))continue;var file=await f.h.getFile();if(mt.get(f.path)===file.lastModified)continue;
    var r=await readOne(f,file);if(!r)continue;var had=store.has(r.id)&&!(store.get(r.id)||{}).__gone;store.set(r.id,r.data);changes.push({t:had?'modified':'added',id:r.id})}
-  idOf.forEach(function(id,path){if(present[path])return;if(pathOf.get(id)!==path)return;idOf.delete(path);mt.delete(path);lastTxt.delete(path);pathOf.delete(id);delete manifest[id];
+  idOf.forEach(function(id,path){if(present[path]||unsavedDocs.has(id))return;if(pathOf.get(id)!==path)return;idOf.delete(path);mt.delete(path);lastTxt.delete(path);pathOf.delete(id);delete manifest[id];
    if(id.indexOf('e-')===0){store.set(id,{u:Date.now(),gone:true});changes.push({t:'modified',id:id})}else if(store.has(id)){store.delete(id);changes.push({t:'removed',id:id})}});
   if(changes.length){saveManifest();emit(changes)}
  }catch(e){console.error(e)}finally{polling=false}}
