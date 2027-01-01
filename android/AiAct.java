@@ -14,7 +14,7 @@ class AiAct {
     static final String GUIDE = "UYGULAMA KILAVUZU:\n"
             + "- Notlar başlıklıdır; bir notu etiketi özel yapar. #görev: görevler. #kart: her satır \"soru :: cevap\". "
             + "#doğumgünü, #yıldönümü, #gerisayım: \"ad :: gün.ay.yıl\" sayaçları. #tahta: kartlı, oklu beyaz tahta. #tema: haftanın teması. #journal: günlük. #sağlık: spor ve kalori.\n"
-            + "- Görev yazımı: \"iş, yarın 14:00, p1, her hafta\". p1 en önemli, p4 en az. Yeni görevler \"Gelen kutusu\" notuna gider.\n"
+            + "- Görev yazımı: \"iş, yarın 14:00, p1, her hafta\". p1 en önemli, p4 en az. Yeni görevler \"Görevler\" notuna gider.\n"
             + "- Hızlı eklemede \"@Başlık metin\" yazınca metin o notun altına eklenir.\n";
 
     static final String CMD = "EKLEME YETKİN: Emre bir şey eklemeni, kaydetmeni ya da hatırlatmanı isterse cevabının sonuna, her biri ayrı satırda şu komutları yaz. Emre onaylayınca eklenir, o yüzden \"ekledim\" deme.\n"
